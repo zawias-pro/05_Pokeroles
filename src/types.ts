@@ -36,6 +36,7 @@ export type PvpLeague = {
   score: number | null
   bestRank: number | null
   bestMonth: string | null
+  trend?: string
   moveset: PvpMoveset | null
 }
 
@@ -113,6 +114,7 @@ export type League = {
 
 export type Pokedex = {
   generatedAt: string
+  historyMonths: string[]
   leagues: League[]
   cards: Card[]
   credits: Record<string, string>

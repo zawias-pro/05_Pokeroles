@@ -456,6 +456,15 @@ async function fetchPvpHistory(league) {
   return { snapshots: cached.snapshots }
 }
 
+function pvpGradeLetter(rank, total) {
+  const ratio = rank / Math.max(total, 1)
+  if (ratio <= 0.01) return 'S'
+  if (ratio <= 0.05) return 'A'
+  if (ratio <= 0.15) return 'B'
+  if (ratio <= 0.35) return 'C'
+  return 'D'
+}
+
 function pvpHistoryBest(snapshots) {
   const best = new Map()
   for (const [month, ranks] of Object.entries(snapshots)) {
@@ -513,10 +522,19 @@ async function main() {
 
   log('Fetching PvPoke historical rankings (monthly snapshots)')
   const historyBest = {}
+  const historySnapshots = {}
+  const historyTotals = {}
   for (const league of LEAGUES) {
     const { snapshots } = await fetchPvpHistory(league)
+    historySnapshots[league.id] = snapshots
+    historyTotals[league.id] = Object.fromEntries(
+      Object.entries(snapshots).map(([month, ranks]) => [month, Object.keys(ranks).length]),
+    )
     historyBest[league.id] = pvpHistoryBest(snapshots)
   }
+  const historyMonths = [
+    ...new Set(LEAGUES.flatMap((league) => Object.keys(historySnapshots[league.id] ?? {}))),
+  ].sort()
 
   const { shadowByBase } = buildPvpLabelMaps(pvpGm)
   const pvpNonShadowNonMega = pvpGm.pokemon.filter(
@@ -721,6 +739,15 @@ async function main() {
       const current = leagueData[league.id].map.get(pvpId)
       const best = historyBest[league.id]?.get(pvpId) ?? null
       if (!current && !best) continue
+      const snapshots = historySnapshots[league.id] ?? {}
+      const totals = historyTotals[league.id] ?? {}
+      const trend = historyMonths
+        .map((month) => {
+          const rank = snapshots[month]?.[pvpId]
+          if (!rank) return '-'
+          return pvpGradeLetter(rank, totals[month] ?? 1)
+        })
+        .join('')
       result[league.id] = {
         rank: current?.rank ?? null,
         total: leagueData[league.id].total,
@@ -728,6 +755,7 @@ async function main() {
         score: current?.score ?? null,
         bestRank: best?.rank ?? null,
         bestMonth: best?.month ?? null,
+        trend,
         moveset: current
           ? {
               fast: pvpMoveLabel(current.moveset[0]),
@@ -812,6 +840,7 @@ async function main() {
   // Strip null/empty fields lightly to keep the payload compact.
   const payload = {
     generatedAt: new Date().toISOString().slice(0, 10),
+    historyMonths,
     leagues: LEAGUES.map((league) => ({
       id: league.id,
       label: league.label,

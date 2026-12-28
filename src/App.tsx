@@ -1,5 +1,5 @@
 import { useEffect, useMemo, useRef, useState, type CSSProperties, type ReactNode } from 'react'
-import type { Card, League, Moveset, Pokedex, Raid, RaidBase } from './types'
+import type { Card, League, Moveset, Pokedex, Pvp, Raid, RaidBase } from './types'
 import {
   bestPvpLeague,
   isViable,
@@ -47,10 +47,79 @@ function routeKey(): string | null {
   return decodeURIComponent(hash.slice('pokemon/'.length))
 }
 
+const LEAGUE_KEYS = ['great', 'ultra', 'master'] as const
+
 function leagueLabel(id: 'great' | 'ultra' | 'master', leagues: League[]): string {
   const league = leagues.find((item) => item.id === id)
   if (league) return league.label
   return LEAGUE_FALLBACK[id].label
+}
+
+function formatMonth(month: string): string {
+  const [year, monthNumber] = month.split('-')
+  return new Date(Number(year), Number(monthNumber) - 1, 1).toLocaleString('en-US', {
+    month: 'short',
+    year: 'numeric',
+  })
+}
+
+function TrendDetails({
+  pvp,
+  months,
+  leagues,
+  title,
+}: {
+  pvp: Pvp | null
+  months: string[]
+  leagues: League[]
+  title: string
+}) {
+  if (!pvp || months.length === 0) return null
+  const rows = LEAGUE_KEYS.map((key) => ({
+    key,
+    label: leagueLabel(key, leagues),
+    trend: pvp[key]?.trend ?? '',
+  })).filter((row) => row.trend.replaceAll('-', '').length > 0)
+  if (rows.length === 0) return null
+  return (
+    <details className="trend-details">
+      <summary>{title}</summary>
+      <div className="trend-body">
+        {rows.map((row) => (
+          <div className="trend-row" key={row.key}>
+            <span className="trend-label">{row.label}</span>
+            <div
+              className="trend-track"
+              role="img"
+              aria-label={`${row.label} grade history from ${formatMonth(months[0])} to ${formatMonth(months[months.length - 1])}`}
+            >
+              {months.map((month, index) => {
+                const grade = row.trend[index] ?? '-'
+                if (grade === '-') {
+                  return <span key={month} className="trend-cell trend-empty" aria-hidden="true" />
+                }
+                return (
+                  <span
+                    key={month}
+                    className={`trend-cell trend-${grade.toLowerCase()}`}
+                    title={`${formatMonth(month)}: grade ${grade}`}
+                    aria-hidden="true"
+                  />
+                )
+              })}
+            </div>
+          </div>
+        ))}
+        <div className="trend-axis" aria-hidden="true">
+          <span>{formatMonth(months[0])}</span>
+          <span>{formatMonth(months[months.length - 1])}</span>
+        </div>
+        <p className="trend-note">
+          Monthly PvPoke grade, S best and D weakest. Pale cells were not ranked.
+        </p>
+      </div>
+    </details>
+  )
 }
 
 function activeRaid(raid: Raid | null, partyPower: boolean): RaidBase | null {
@@ -286,6 +355,12 @@ function Detail({
           ) : (
             <p className="row-muted">Not ranked in PvP</p>
           )}
+          <TrendDetails
+            pvp={card.pvp}
+            months={data.historyMonths}
+            leagues={data.leagues}
+            title="PvP grade over time"
+          />
         </BoardRow>
 
         {showShadowRow ? (
@@ -300,6 +375,12 @@ function Detail({
                 <span className="row-detail">PvP, {leagueLabel(shadowPvpBest.league, data.leagues)}</span>
               </BoardCombo>
             ) : null}
+            <TrendDetails
+              pvp={card.shadow?.pvp ?? null}
+              months={data.historyMonths}
+              leagues={data.leagues}
+              title="Shadow PvP grade over time"
+            />
           </BoardRow>
         ) : null}
 

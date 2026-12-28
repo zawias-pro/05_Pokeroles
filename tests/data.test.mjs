@@ -79,6 +79,18 @@ test('evolution links connect family species without duplicating same-dex forms'
   assert.ok(alolan.evolutions.some((entry) => entry.displayName === 'Pikachu'))
 })
 
+test('PvP history trends align with months and use valid grades', () => {
+  assert.ok(Array.isArray(data.historyMonths))
+  assert.ok(data.historyMonths.length > 60)
+  const charizard = byKey.get('charizard')
+  for (const league of ['great', 'ultra', 'master']) {
+    const trend = charizard.pvp[league].trend
+    assert.equal(trend.length, data.historyMonths.length)
+    assert.match(trend, /^[SABCD-]+$/)
+  }
+  assert.match(charizard.shadow.pvp.great.trend, /^[SABCD-]+$/)
+})
+
 test('no gym defender data is present', () => {
   const sample = JSON.stringify(byKey.get('blissey'))
   assert.equal(sample.includes('gym'), false)
