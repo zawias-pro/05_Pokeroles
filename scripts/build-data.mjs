@@ -1449,6 +1449,8 @@ async function main() {
       mega: megas,
       max,
       otherForms: [],
+      evolvesFromKey: null,
+      evolvesToKeys: [],
     }
   })
 
@@ -1466,21 +1468,98 @@ async function main() {
     card.otherForms = (byDex.get(card.dex) ?? []).filter((entry) => entry.key !== card.key)
   }
 
-  // Evolution family links from PvPoke's family graph, excluding same-dex forms.
+  // Evolution direction from PvPoke's family graph.
   const familyByPvpId = new Map()
   for (const entry of pvpGm.pokemon) {
-    if (entry.family?.id) familyByPvpId.set(entry.speciesId, entry.family.id)
+    if (entry.family?.id) familyByPvpId.set(entry.speciesId, entry.family)
   }
+  const outputByPvpId = new Map(outputCards.map((card) => [card.key, card]))
+  const familyIdByKey = new Map()
+  const originalParentByKey = new Map()
+  const originalChildrenByKey = new Map()
   const cardsByFamily = new Map()
   for (const card of outputCards) {
     const family = familyByPvpId.get(card.key)
-    if (!family) continue
-    if (!cardsByFamily.has(family)) cardsByFamily.set(family, [])
-    cardsByFamily.get(family).push(card)
+    if (!family?.id) continue
+    if (!cardsByFamily.has(family.id)) cardsByFamily.set(family.id, [])
+    cardsByFamily.get(family.id).push(card)
+    familyIdByKey.set(card.key, family.id)
+    originalParentByKey.set(
+      card.key,
+      family.parent && outputByPvpId.has(family.parent) ? family.parent : null,
+    )
+    originalChildrenByKey.set(
+      card.key,
+      [...new Set((family.evolutions ?? []).filter((key) => key !== card.key && outputByPvpId.has(key)))],
+    )
+  }
+
+  // PvPoke's parent field is occasionally stale; prefer a reciprocal parent
+  // from the same family so evolution chains never point into another species.
+  const reverseParents = new Map()
+  for (const card of outputCards) {
+    for (const childKey of originalChildrenByKey.get(card.key) ?? []) {
+      if (!reverseParents.has(childKey)) reverseParents.set(childKey, [])
+      reverseParents.get(childKey).push(card.key)
+    }
+  }
+  for (const card of outputCards) {
+    const originalParent = originalParentByKey.get(card.key) ?? null
+    let parent = originalParent
+    const parentListsCard = originalParent
+      ? (originalChildrenByKey.get(originalParent) ?? []).includes(card.key)
+      : false
+    const parentFormMismatch = originalParent
+      ? outputByPvpId.get(originalParent)?.formLabel !== card.formLabel
+      : false
+    const familyId = familyIdByKey.get(card.key)
+    const candidates = (reverseParents.get(card.key) ?? []).filter(
+      (key) =>
+        key !== card.key &&
+        (familyId === undefined || familyIdByKey.get(key) === familyId),
+    )
+    const matchingForm = candidates.find(
+      (key) => outputByPvpId.get(key)?.formLabel === card.formLabel,
+    )
+    const siblingFormParent =
+      originalParent && parentFormMismatch
+        ? outputCards.find(
+            (entry) =>
+              entry.key !== card.key &&
+              entry.dex === outputByPvpId.get(originalParent)?.dex &&
+              entry.formLabel === card.formLabel &&
+              familyIdByKey.get(entry.key) === familyId,
+          )?.key ?? null
+        : null
+    if (!parentListsCard) {
+      parent = matchingForm ?? siblingFormParent ?? candidates[0] ?? parent
+    } else if (parentFormMismatch) {
+      parent = matchingForm ?? siblingFormParent ?? parent
+    }
+    card.evolvesFromKey = parent
+  }
+  const derivedChildren = new Map()
+  for (const card of outputCards) {
+    if (!card.evolvesFromKey) continue
+    if (!derivedChildren.has(card.evolvesFromKey)) derivedChildren.set(card.evolvesFromKey, [])
+    derivedChildren.get(card.evolvesFromKey).push(card.key)
+  }
+  for (const card of outputCards) {
+    card.evolvesToKeys = [
+      ...new Set([
+        ...(originalChildrenByKey.get(card.key) ?? []),
+        ...(derivedChildren.get(card.key) ?? []),
+      ]),
+    ].filter(
+      (key) =>
+        key !== card.key &&
+        outputByPvpId.has(key) &&
+        outputByPvpId.get(key)?.evolvesFromKey === card.key,
+    )
   }
   for (const card of outputCards) {
     const family = familyByPvpId.get(card.key)
-    const members = family ? cardsByFamily.get(family) ?? [] : []
+    const members = family?.id ? cardsByFamily.get(family.id) ?? [] : []
     card.evolutions = members
       .filter((member) => member.key !== card.key && member.dex !== card.dex && member.form === 'Normal')
       .map((member) => ({

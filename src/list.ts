@@ -1,12 +1,7 @@
-import type { Card, Raid, RaidBase } from './types.ts'
+import type { Card } from './types.ts'
 
 export const PAGE_SIZE = 60
 export const SEARCH_MIN_LENGTH = 2
-
-export function activeRaid(raid: Raid | null, partyPower: boolean): RaidBase | null {
-  if (!raid) return null
-  return partyPower ? raid.party2 : raid
-}
 
 export function isSearchActive(query: string): boolean {
   return query.trim().length >= SEARCH_MIN_LENGTH

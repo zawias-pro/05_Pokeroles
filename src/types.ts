@@ -101,6 +101,8 @@ export type Card = {
   max: MaxBattle | null
   otherForms: OtherForm[]
   evolutions: OtherForm[]
+  evolvesFromKey: string | null
+  evolvesToKeys: string[]
 }
 
 export type League = {

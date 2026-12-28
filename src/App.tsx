@@ -1,4 +1,5 @@
 import {
+  Fragment,
   useEffect,
   useMemo,
   useRef,
@@ -9,9 +10,8 @@ import {
   type ReactNode,
   type RefObject,
 } from 'react'
-import type { Card, League, Moveset, Pokedex, Pvp, RaidBase } from './types'
+import type { Card, League, Moveset, Pokedex, Pvp, Raid, RaidBase } from './types'
 import {
-  activeRaid,
   isSearchActive,
   matchesQuery,
   PAGE_SIZE,
@@ -259,27 +259,6 @@ function TrendDetails({
   )
 }
 
-function PartyToggle({
-  partyPower,
-  setPartyPower,
-}: {
-  partyPower: boolean
-  setPartyPower: (value: boolean) => void
-}) {
-  return (
-    <label className="party-toggle" title="Raid verdicts use Party Power with 2 players when on">
-      <input
-        type="checkbox"
-        aria-label="Party Power (2)"
-        checked={partyPower}
-        onChange={(event) => setPartyPower(event.target.checked)}
-      />
-      <span className="switch" aria-hidden="true" />
-      <span className="party-label">Party Power (2)</span>
-    </label>
-  )
-}
-
 function ThemeToggle({ theme, setTheme }: { theme: Theme; setTheme: (value: Theme) => void }) {
   const next = theme === 'dark' ? 'light' : 'dark'
   return (
@@ -426,9 +405,42 @@ function RaidDetail({ raid }: { raid: RaidBase }) {
   )
 }
 
-function ListGrades({ card, partyPower }: { card: Card; partyPower: boolean }) {
-  const raid = activeRaid(card.raid, partyPower)
-  const raidV = raid ? raidTierVerdict(raid.tier) : null
+function RaidModeLine({
+  label,
+  raid,
+  projected,
+}: {
+  label: string
+  raid: RaidBase
+  projected: boolean
+}) {
+  const baseVerdict = raidTierVerdict(raid.tier)
+  const verdict = projected
+    ? { ...baseVerdict, label: `Projected: ${baseVerdict.label}` }
+    : baseVerdict
+  return (
+    <div className="raid-mode">
+      <span className="raid-mode-label">{label}</span>
+      <div className="raid-mode-body">
+        <BoardCombo verdict={verdict}>
+          <RaidDetail raid={raid} />
+        </BoardCombo>
+      </div>
+    </div>
+  )
+}
+
+function RaidModes({ raid, projected = false }: { raid: Raid; projected?: boolean }) {
+  return (
+    <div className="raid-modes">
+      <RaidModeLine label="Solo" raid={raid} projected={projected} />
+      <RaidModeLine label="Party Power" raid={raid.party2} projected={projected} />
+    </div>
+  )
+}
+
+function ListGrades({ card }: { card: Card }) {
+  const raidV = card.raid ? raidTierVerdict(card.raid.tier) : null
   const bestPvp = bestPvpLeague(card.pvp)
   const topMax = [...(card.max?.attack ?? [])].sort(
     (a, b) => a.rank - b.rank || a.type.localeCompare(b.type),
@@ -436,8 +448,8 @@ function ListGrades({ card, partyPower }: { card: Card; partyPower: boolean }) {
   const maxV = topMax ? maxAttackVerdict(topMax.rank, topMax.tier) : null
   return (
     <span className="grades">
-      <GradeSlot label="RAID" verdict={raidV} title="Normal raid" />
-      <GradeSlot label="PvP" verdict={bestPvp?.verdict ?? null} title="Normal PvP" />
+      <GradeSlot label="RAID" verdict={raidV} title="Raid, solo" />
+      <GradeSlot label="PvP" verdict={bestPvp?.verdict ?? null} title="PvP, base form" />
       <GradeSlot label="DMAX" verdict={maxV} title="DMAX" />
     </span>
   )
@@ -452,21 +464,8 @@ function availabilityText(card: Card): string {
   return flags.join(' / ')
 }
 
-function Detail({
-  card,
-  data,
-  partyPower,
-}: {
-  card: Card
-  data: Pokedex
-  partyPower: boolean
-}) {
-  const cardRaid = activeRaid(card.raid, partyPower)
-  const raid = cardRaid ? raidTierVerdict(cardRaid.tier) : null
-
+function Detail({ card, data }: { card: Card; data: Pokedex }) {
   const bestPvp = bestPvpLeague(card.pvp)
-  const shadowRaid = activeRaid(card.shadow?.raid ?? null, partyPower)
-  const shadowRaidVerdict = shadowRaid ? raidTierVerdict(shadowRaid.tier) : null
   const shadowPvpBest = bestPvpLeague(card.shadow?.pvp ?? null)
 
   const dialgaDexLink = {
@@ -500,23 +499,12 @@ function Detail({
     pvp: Pvp
     best: NonNullable<ReturnType<typeof bestPvpLeague>>
   }> = []
-  if (bestPvp && card.pvp) pvpRows.push({ label: 'Normal', pvp: card.pvp, best: bestPvp })
+  if (bestPvp && card.pvp) pvpRows.push({ label: 'Base', pvp: card.pvp, best: bestPvp })
   if (shadowPvpBest && card.shadow?.pvp) {
     pvpRows.push({ label: 'Shadow', pvp: card.shadow.pvp, best: shadowPvpBest })
   }
 
-  const megaRows = card.mega.flatMap((mega) => {
-    const raidData = activeRaid(mega.raid, partyPower)
-    if (!raidData) return []
-    const verdict = raidTierVerdict(raidData.tier)
-    return [
-      {
-        mega,
-        raidData,
-        verdict: mega.announced ? { ...verdict, label: `Projected: ${verdict.label}` } : verdict,
-      },
-    ]
-  })
+  const megaRows = card.mega.flatMap((mega) => (mega.raid ? [{ mega, raidData: mega.raid }] : []))
 
   const maxAttack = [...(card.max?.attack ?? [])].sort(
     (a, b) => a.rank - b.rank || a.type.localeCompare(b.type),
@@ -524,11 +512,23 @@ function Detail({
   const maxTank = card.max?.tank ?? []
   const hasMaxRow = Boolean(card.max && (maxAttack.length > 0 || maxTank.length > 0 || card.max.dynamax || card.max.gigantamax))
 
-  const familyMap = new Map<string, { key: string; displayName: string }>()
-  for (const entry of [...card.evolutions, ...card.otherForms]) {
-    familyMap.set(entry.key, { key: entry.key, displayName: entry.displayName })
+  const cardByKey = new Map(data.cards.map((entry) => [entry.key, entry]))
+  const ancestors: Card[] = []
+  const seenAncestors = new Set([card.key])
+  let parentKey = card.evolvesFromKey
+  while (parentKey && !seenAncestors.has(parentKey)) {
+    const parent = cardByKey.get(parentKey)
+    if (!parent) break
+    seenAncestors.add(parent.key)
+    ancestors.unshift(parent)
+    parentKey = parent.evolvesFromKey
   }
-  const family = [...familyMap.values()]
+  const lineage = [...ancestors, card]
+  const children = card.evolvesToKeys
+    .map((key) => cardByKey.get(key))
+    .filter((entry): entry is Card => Boolean(entry))
+  const otherForms = card.otherForms
+  const showEvolutionSection = ancestors.length > 0 || children.length > 0 || otherForms.length > 0
 
   const availability = availabilityText(card)
   const heroStyle = { '--type-color': typeColor(card.types[0] ?? 'Normal') } as CSSProperties
@@ -539,33 +539,28 @@ function Detail({
         <span className="dex-number">#{String(card.dex).padStart(3, '0')}</span>
         <h1>{card.displayName}</h1>
         <TypeItems types={card.types} />
+        {card.formLabel.length > 1 ? <p className="form-meta">{card.formLabel} form</p> : null}
         {availability ? <p className="availability">{availability}</p> : null}
       </header>
 
       <section className="verdict-board" aria-label="Verdicts">
         <BoardSection title="RAID" link={dialgaDexLink}>
-          {raid && cardRaid ? (
-            <VariantRow variant="Normal">
-              <BoardCombo verdict={raid}>
-                <RaidDetail raid={cardRaid} />
-              </BoardCombo>
+          {card.raid ? (
+            <VariantRow variant="Base">
+              <RaidModes raid={card.raid} />
             </VariantRow>
           ) : null}
-          {shadowRaidVerdict && shadowRaid ? (
+          {card.shadow?.raid ? (
             <VariantRow variant="Shadow">
-              <BoardCombo verdict={shadowRaidVerdict}>
-                <RaidDetail raid={shadowRaid} />
-              </BoardCombo>
+              <RaidModes raid={card.shadow.raid} />
             </VariantRow>
           ) : null}
-          {megaRows.map(({ mega, raidData, verdict }) => (
+          {megaRows.map(({ mega, raidData }) => (
             <VariantRow key={mega.name} variant={shortFormName(mega.name, card.displayName)}>
-              <BoardCombo verdict={verdict}>
-                <RaidDetail raid={raidData} />
-              </BoardCombo>
+              <RaidModes raid={raidData} projected={mega.announced} />
             </VariantRow>
           ))}
-          {!raid && !shadowRaidVerdict && megaRows.length === 0 ? (
+          {!card.raid && !card.shadow?.raid && megaRows.length === 0 ? (
             <p className="row-muted section-empty">No raid rating</p>
           ) : null}
         </BoardSection>
@@ -581,7 +576,7 @@ function Detail({
                   pvp={row.pvp}
                   months={data.historyMonths}
                   leagues={data.leagues}
-                  title={row.label === 'Shadow' ? 'Shadow PvP grade history' : 'PvP (normal) grade history'}
+                  title={row.label === 'Shadow' ? 'Shadow PvP grade history' : 'PvP (base) grade history'}
                 />
               </VariantRow>
             ))
@@ -614,19 +609,72 @@ function Detail({
           )}
         </BoardSection>
 
-        {family.length > 0 ? (
-          <BoardSection title="Family / Forms">
-            <div className="chip-row family-chips">
-              {family.map((entry) => (
-                <a
-                  key={entry.key}
-                  className="form-chip"
-                  href={`#/pokemon/${encodeURIComponent(entry.key)}`}
-                >
-                  {entry.displayName}
-                </a>
-              ))}
-            </div>
+        {showEvolutionSection ? (
+          <BoardSection title="Evolution">
+            {ancestors.length > 0 ? (
+              <div className="evolution-row">
+                <div className="chip-row evolution-chain">
+                  {lineage.map((entry, index) => (
+                    <Fragment key={entry.key}>
+                      {index > 0 ? (
+                        <span className="evolution-arrow" aria-hidden="true">
+                          →
+                        </span>
+                      ) : null}
+                      {entry.key === card.key ? (
+                        <span className="evolution-current" aria-current="page">
+                          {entry.displayName}
+                        </span>
+                      ) : (
+                        <a
+                          className="form-chip"
+                          href={`#/pokemon/${encodeURIComponent(entry.key)}`}
+                        >
+                          {entry.displayName}
+                        </a>
+                      )}
+                    </Fragment>
+                  ))}
+                </div>
+              </div>
+            ) : null}
+            {children.length > 0 ? (
+              <div className="evolution-row">
+                <div className="chip-row evolution-chain">
+                  <span className="evolution-current" aria-current="page">
+                    {card.displayName}
+                  </span>
+                  <span className="evolution-arrow" aria-hidden="true">
+                    →
+                  </span>
+                  {children.map((child) => (
+                    <a
+                      key={child.key}
+                      className="form-chip"
+                      href={`#/pokemon/${encodeURIComponent(child.key)}`}
+                    >
+                      {child.displayName}
+                    </a>
+                  ))}
+                </div>
+              </div>
+            ) : null}
+            {otherForms.length > 0 ? (
+              <div className="evolution-row forms-row">
+                <span className="evolution-label">Forms</span>
+                <div className="chip-row">
+                  {otherForms.map((form) => (
+                    <a
+                      key={form.key}
+                      className="form-chip"
+                      href={`#/pokemon/${encodeURIComponent(form.key)}`}
+                    >
+                      {form.displayName}
+                    </a>
+                  ))}
+                </div>
+              </div>
+            ) : null}
           </BoardSection>
         ) : null}
       </section>
@@ -697,13 +745,11 @@ function SearchBox({
 function SearchResults({
   results,
   total,
-  partyPower,
   onOpenCard,
   onSeeAll,
 }: {
   results: Card[]
   total: number
-  partyPower: boolean
   onOpenCard: (event: ReactMouseEvent<HTMLAnchorElement>, key: string) => void
   onSeeAll: () => void
 }) {
@@ -723,7 +769,7 @@ function SearchResults({
               <strong>{card.displayName}</strong>
               <TypeItems types={card.types} />
             </span>
-            <ListGrades card={card} partyPower={partyPower} />
+            <ListGrades card={card} />
           </a>
         ))
       )}
@@ -742,8 +788,6 @@ function AppHeader({
   query,
   setQuery,
   inputRef,
-  partyPower,
-  setPartyPower,
   theme,
   setTheme,
   onHome,
@@ -758,8 +802,6 @@ function AppHeader({
   query: string
   setQuery: (value: string) => void
   inputRef: RefObject<HTMLInputElement | null>
-  partyPower: boolean
-  setPartyPower: (value: boolean) => void
   theme: Theme
   setTheme: (value: Theme) => void
   onHome: (event: ReactMouseEvent<HTMLAnchorElement>) => void
@@ -802,14 +844,12 @@ function AppHeader({
               <SearchResults
                 results={dropdownResults}
                 total={totalResults}
-                partyPower={partyPower}
                 onOpenCard={onOpenCard}
                 onSeeAll={onSeeAll}
               />
             ) : null}
           </div>
           <div className="top-controls">
-            <PartyToggle partyPower={partyPower} setPartyPower={setPartyPower} />
             <ThemeToggle theme={theme} setTheme={setTheme} />
           </div>
         </div>
@@ -821,12 +861,10 @@ function AppHeader({
 function ListView({
   data,
   query,
-  partyPower,
   onOpenCard,
 }: {
   data: Pokedex
   query: string
-  partyPower: boolean
   onOpenCard: (event: ReactMouseEvent<HTMLAnchorElement>, key: string) => void
 }) {
   const [visibleCount, setVisibleCount] = useState(PAGE_SIZE)
@@ -888,7 +926,7 @@ function ListView({
                   {flags ? <span className="list-flags">{flags}</span> : null}
                 </span>
               </span>
-              <ListGrades card={card} partyPower={partyPower} />
+              <ListGrades card={card} />
             </a>
           )
         })}
@@ -912,9 +950,6 @@ export default function App() {
   const [data, setData] = useState<Pokedex | null>(null)
   const [error, setError] = useState<string | null>(null)
   const [query, setQuery] = useState('')
-  const [partyPower, setPartyPower] = useState(
-    () => localStorage.getItem('pokeroles-party-power') !== 'off',
-  )
   const [theme, setTheme] = useState<Theme>(() => resolveInitialTheme())
   const [activeKey, setActiveKey] = useState<string | null>(() => routeKey())
   const inputRef = useRef<HTMLInputElement>(null)
@@ -925,10 +960,6 @@ export default function App() {
     window.addEventListener('hashchange', onHash)
     return () => window.removeEventListener('hashchange', onHash)
   }, [])
-
-  useEffect(() => {
-    localStorage.setItem('pokeroles-party-power', partyPower ? 'on' : 'off')
-  }, [partyPower])
 
   useEffect(() => {
     applyTheme(theme)
@@ -1009,8 +1040,6 @@ export default function App() {
       query={query}
       setQuery={setQuery}
       inputRef={inputRef}
-      partyPower={partyPower}
-      setPartyPower={setPartyPower}
       theme={theme}
       setTheme={setTheme}
       onHome={goHome}
@@ -1054,14 +1083,14 @@ export default function App() {
     return (
       <>
         {renderHeader(true)}
-        <Detail card={activeCard} data={data} partyPower={partyPower} />
+        <Detail card={activeCard} data={data} />
       </>
     )
   }
   return (
     <>
       {renderHeader(false)}
-      <ListView data={data} query={query} partyPower={partyPower} onOpenCard={openCard} />
+      <ListView data={data} query={query} onOpenCard={openCard} />
     </>
   )
 }

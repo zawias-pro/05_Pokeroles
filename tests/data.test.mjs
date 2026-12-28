@@ -99,6 +99,36 @@ test('evolution links connect family species without duplicating same-dex forms'
   assert.equal(raichuEvolutionNames.includes('Alolan Raichu'), false)
   const alolan = byKey.get('raichu_alolan')
   assert.ok(alolan.evolutions.some((entry) => entry.displayName === 'Pikachu'))
+  assert.equal(raichu.evolvesFromKey, 'pikachu')
+  assert.equal(alolan.evolvesFromKey, 'pikachu')
+  assert.equal(alolan.formLabel, 'Alolan')
+  assert.equal(charizard.evolvesFromKey, 'charmeleon')
+  const vaporeon = byKey.get('vaporeon')
+  assert.equal(eevee.evolvesFromKey, null)
+  assert.equal(eevee.evolvesToKeys.length, 8)
+  assert.ok(eevee.evolvesToKeys.includes('vaporeon'))
+  assert.equal(vaporeon.evolvesFromKey, 'eevee')
+  assert.deepEqual(vaporeon.evolvesToKeys, [])
+  assert.equal(byKey.get('raticate').evolvesFromKey, 'rattata')
+  assert.equal(byKey.get('carkol').evolvesFromKey, 'rolycoly')
+  assert.equal(byKey.get('gastrodon').evolvesFromKey, 'shellos')
+  assert.equal(byKey.get('goodra_hisuian').evolvesFromKey, 'sliggoo_hisuian')
+  assert.ok(byKey.get('pikachu').evolvesToKeys.includes('raichu_alolan'))
+})
+
+test('evolution parent and child links are reciprocal', () => {
+  for (const card of data.cards) {
+    if (card.evolvesFromKey) {
+      const parent = byKey.get(card.evolvesFromKey)
+      assert.ok(parent, `missing parent ${card.evolvesFromKey}`)
+      assert.ok(parent.evolvesToKeys.includes(card.key), `missing child ${card.key} on ${parent.key}`)
+    }
+    for (const childKey of card.evolvesToKeys) {
+      const child = byKey.get(childKey)
+      assert.ok(child, `missing child ${childKey}`)
+      assert.equal(child.evolvesFromKey, card.key, `wrong parent ${child.evolvesFromKey} for ${childKey}`)
+    }
+  }
 })
 
 test('PvP history trends align with months and use valid grades', () => {
