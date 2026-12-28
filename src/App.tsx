@@ -542,7 +542,17 @@ function Detail({
           </>
         )}
       </Section>
+      <Footer generatedAt={data.generatedAt} />
     </main>
+  )
+}
+
+function Footer({ generatedAt }: { generatedAt: string }) {
+  return (
+    <footer className="footer">
+      <span>Pokéroles v{__APP_VERSION__} | Data updated {generatedAt}</span>
+      <span>Sources: PokeMiners via DialgaDex resources, PvPoke, Pokémon GO Hub</span>
+    </footer>
   )
 }
 
@@ -627,10 +637,7 @@ function ListView({
         ))}
       </div>
       {filtered.length === 0 ? <p className="empty">No Pokémon match “{query}”.</p> : null}
-      <footer className="footer">
-        <span>Data updated {data.generatedAt}</span>
-        <span>Sources: PokeMiners via DialgaDex resources, PvPoke, Pokémon GO Hub</span>
-      </footer>
+      <Footer generatedAt={data.generatedAt} />
     </main>
   )
 }
