@@ -466,7 +466,7 @@ function availabilityFlags(card: Card): AvailabilityFlag[] {
   return flags
 }
 
-function FormIcon({ name, label }: { name: 'shadow' | 'mega' | 'dynamax'; label: string }) {
+function FormIcon({ name, label }: { name: AvailabilityFlag; label: string }) {
   return (
     <img
       className="form-icon"
@@ -482,13 +482,9 @@ function FormIcon({ name, label }: { name: 'shadow' | 'mega' | 'dynamax'; label:
 function AvailabilityFlags({ flags }: { flags: AvailabilityFlag[] }) {
   return (
     <span className="availability-flags">
-      {flags.map((flag) =>
-        flag === 'gigantamax' ? (
-          <span key={flag}>Gigantamax</span>
-        ) : (
-          <FormIcon key={flag} name={flag} label={flag[0].toUpperCase() + flag.slice(1)} />
-        ),
-      )}
+      {flags.map((flag) => (
+        <FormIcon key={flag} name={flag} label={flag[0].toUpperCase() + flag.slice(1)} />
+      ))}
     </span>
   )
 }
