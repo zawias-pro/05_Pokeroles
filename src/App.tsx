@@ -343,7 +343,7 @@ function BoardSection({
   )
 }
 
-function VariantRow({ variant, children }: { variant: string; children: ReactNode }) {
+function VariantRow({ variant, children }: { variant: ReactNode; children: ReactNode }) {
   return (
     <div className="variant-row">
       <span className="variant-label">{variant}</span>
@@ -359,6 +359,17 @@ function shortFormName(name: string, baseName: string): string {
     if (name.startsWith(`${full} `)) return `${prefix} ${name.slice(full.length + 1)}`
   }
   return name
+}
+
+function MegaVariantLabel({ name, baseName }: { name: string; baseName: string }) {
+  const short = shortFormName(name, baseName)
+  const suffix = short.startsWith('Mega ') ? short.slice(5) : short === 'Mega' ? '' : short
+  return (
+    <span className="variant-icon-label" title={name}>
+      <FormIcon name="mega" label="Mega" />
+      {suffix ? <span>{suffix}</span> : null}
+    </span>
+  )
 }
 
 function BoardCombo({ verdict, children }: { verdict: Verdict; children?: ReactNode }) {
@@ -444,13 +455,42 @@ function ListGrades({ card }: { card: Card }) {
   )
 }
 
-function availabilityText(card: Card): string {
-  const flags: string[] = []
-  if (card.shadow?.available) flags.push('Shadow')
-  if (card.mega.length > 0) flags.push('Mega')
-  if (card.max?.dynamax) flags.push('Dynamax')
-  if (card.max?.gigantamax) flags.push('Gigantamax')
-  return flags.join(' / ')
+type AvailabilityFlag = 'shadow' | 'mega' | 'dynamax' | 'gigantamax'
+
+function availabilityFlags(card: Card): AvailabilityFlag[] {
+  const flags: AvailabilityFlag[] = []
+  if (card.shadow?.available) flags.push('shadow')
+  if (card.mega.length > 0) flags.push('mega')
+  if (card.max?.dynamax) flags.push('dynamax')
+  if (card.max?.gigantamax) flags.push('gigantamax')
+  return flags
+}
+
+function FormIcon({ name, label }: { name: 'shadow' | 'mega' | 'dynamax'; label: string }) {
+  return (
+    <img
+      className="form-icon"
+      src={`${import.meta.env.BASE_URL}icons/${name}.png`}
+      alt={label}
+      title={label}
+      width={16}
+      height={16}
+    />
+  )
+}
+
+function AvailabilityFlags({ flags }: { flags: AvailabilityFlag[] }) {
+  return (
+    <span className="availability-flags">
+      {flags.map((flag) =>
+        flag === 'gigantamax' ? (
+          <span key={flag}>Gigantamax</span>
+        ) : (
+          <FormIcon key={flag} name={flag} label={flag[0].toUpperCase() + flag.slice(1)} />
+        ),
+      )}
+    </span>
+  )
 }
 
 function Detail({ card, data }: { card: Card; data: Pokedex }) {
@@ -519,7 +559,7 @@ function Detail({ card, data }: { card: Card; data: Pokedex }) {
   const otherForms = card.otherForms
   const showEvolutionSection = ancestors.length > 0 || children.length > 0 || otherForms.length > 0
 
-  const availability = availabilityText(card)
+  const availability = availabilityFlags(card)
   const heroStyle = { '--type-color': typeColor(card.types[0] ?? 'Normal') } as CSSProperties
 
   return (
@@ -529,7 +569,11 @@ function Detail({ card, data }: { card: Card; data: Pokedex }) {
         <h1>{card.displayName}</h1>
         <TypeItems types={card.types} />
         {card.formLabel.length > 1 ? <p className="form-meta">{card.formLabel} form</p> : null}
-        {availability ? <p className="availability">{availability}</p> : null}
+        {availability.length > 0 ? (
+          <p className="availability">
+            <AvailabilityFlags flags={availability} />
+          </p>
+        ) : null}
       </header>
 
       <section className="verdict-board" aria-label="Verdicts">
@@ -540,12 +584,15 @@ function Detail({ card, data }: { card: Card; data: Pokedex }) {
             </VariantRow>
           ) : null}
           {card.shadow?.raid ? (
-            <VariantRow variant="Shadow">
+            <VariantRow variant={<FormIcon name="shadow" label="Shadow" />}>
               <RaidModes raid={card.shadow.raid} />
             </VariantRow>
           ) : null}
           {megaRows.map(({ mega, raidData }) => (
-            <VariantRow key={mega.name} variant={shortFormName(mega.name, card.displayName)}>
+            <VariantRow
+              key={mega.name}
+              variant={<MegaVariantLabel name={mega.name} baseName={card.displayName} />}
+            >
               <RaidModes raid={raidData} projected={mega.announced} />
             </VariantRow>
           ))}
@@ -558,8 +605,12 @@ function Detail({ card, data }: { card: Card; data: Pokedex }) {
           {pvpRows.length > 0 ? (
             pvpRows.map((row) => {
               const bestXl = row.pvp[row.best.league]?.xl ?? false
+              const isShadow = row.label === 'Shadow'
               return (
-                <VariantRow key={row.label} variant={row.label}>
+                <VariantRow
+                  key={row.label}
+                  variant={isShadow ? <FormIcon name="shadow" label="Shadow" /> : row.label}
+                >
                   <BoardCombo verdict={row.best.verdict}>
                     <span className="row-detail">
                       Best in {leagueLabel(row.best.league, data.leagues)}{' '}
@@ -575,7 +626,7 @@ function Detail({ card, data }: { card: Card; data: Pokedex }) {
                     pvp={row.pvp}
                     months={data.historyMonths}
                     leagues={data.leagues}
-                    title={row.label === 'Shadow' ? 'Shadow PvP grade history' : 'PvP (base) grade history'}
+                    title={isShadow ? 'Shadow PvP grade history' : 'PvP (base) grade history'}
                   />
                 </VariantRow>
               )
@@ -715,6 +766,10 @@ function SearchBox({
         ref={inputRef}
         type="search"
         value={query}
+        autoComplete="off"
+        autoCorrect="off"
+        autoCapitalize="none"
+        spellCheck={false}
         onChange={(event) => setQuery(event.target.value)}
         onKeyDown={(event) => {
           if (event.key === 'Escape') {
@@ -904,7 +959,7 @@ function ListView({
 
       <div className="card-grid">
         {shown.map((card) => {
-          const flags = availabilityText(card)
+          const flags = availabilityFlags(card)
           return (
             <a
               key={card.key}
@@ -912,18 +967,15 @@ function ListView({
               href={`#/pokemon/${encodeURIComponent(card.key)}`}
               onClick={(event) => onOpenCard(event, card.key)}
             >
-              <span
-                className="avatar"
-                style={{ '--type-color': typeColor(card.types[0] ?? 'Normal') } as CSSProperties}
-                aria-hidden="true"
-              >
-                {card.displayName.charAt(0)}
-              </span>
               <span className="list-main">
                 <strong>{card.displayName}</strong>
                 <span className="list-meta">
                   <TypeItems types={card.types} />
-                  {flags ? <span className="list-flags">{flags}</span> : null}
+                  {flags.length > 0 ? (
+                    <span className="list-flags">
+                      <AvailabilityFlags flags={flags} />
+                    </span>
+                  ) : null}
                 </span>
               </span>
               <ListGrades card={card} />
@@ -1083,7 +1135,7 @@ export default function App() {
     return (
       <>
         {renderHeader(true)}
-        <Detail card={activeCard} data={data} />
+        <Detail key={activeCard.key} card={activeCard} data={data} />
       </>
     )
   }
