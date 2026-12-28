@@ -101,6 +101,7 @@ export type Card = {
   mega: Mega[]
   max: MaxBattle | null
   otherForms: OtherForm[]
+  evolutions: OtherForm[]
 }
 
 export type League = {

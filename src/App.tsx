@@ -9,6 +9,7 @@ import {
   type Grade,
   type Verdict,
 } from './grades'
+import { applyTheme, resolveInitialTheme, THEME_STORAGE_KEY, type Theme } from './theme'
 
 const TYPE_CLASS: Record<string, string> = {
   Normal: 'normal',
@@ -85,6 +86,22 @@ function PartyToggle({
       <span className="switch" aria-hidden="true" />
       <span>Party Power (2 players)</span>
     </label>
+  )
+}
+
+function ThemeToggle({ theme, setTheme }: { theme: Theme; setTheme: (value: Theme) => void }) {
+  const next = theme === 'dark' ? 'light' : 'dark'
+  return (
+    <button
+      type="button"
+      className="theme-toggle"
+      onClick={() => setTheme(next)}
+      aria-label={`Switch to ${next} mode`}
+      title={`Switch to ${next} mode`}
+    >
+      <span aria-hidden="true">{theme === 'dark' ? '☀' : '☾'}</span>
+      <span>{theme === 'dark' ? 'Light' : 'Dark'}</span>
+    </button>
   )
 }
 
@@ -260,11 +277,15 @@ function Detail({
   data,
   partyPower,
   setPartyPower,
+  theme,
+  setTheme,
 }: {
   card: Card
   data: Pokedex
   partyPower: boolean
   setPartyPower: (value: boolean) => void
+  theme: Theme
+  setTheme: (value: Theme) => void
 }) {
   const cardRaid = activeRaid(card.raid, partyPower)
   const raid = cardRaid ? raidVerdict(cardRaid.rank, cardRaid.total) : null
@@ -304,7 +325,10 @@ function Detail({
         <a className="back-link" href="#/">
           ← All Pokémon
         </a>
-        <PartyToggle partyPower={partyPower} setPartyPower={setPartyPower} />
+        <div className="top-controls">
+          <PartyToggle partyPower={partyPower} setPartyPower={setPartyPower} />
+          <ThemeToggle theme={theme} setTheme={setTheme} />
+        </div>
       </div>
       <header className="detail-head">
         <div>
@@ -397,6 +421,19 @@ function Detail({
           </div>
         ) : null}
       </section>
+
+      {card.evolutions.length > 0 ? (
+        <div className="other-forms">
+          <span>Evolutions</span>
+          <div className="chip-row">
+            {card.evolutions.map((form) => (
+              <a key={form.key} className="form-chip" href={`#/pokemon/${encodeURIComponent(form.key)}`}>
+                {form.displayName}
+              </a>
+            ))}
+          </div>
+        </div>
+      ) : null}
 
       {card.otherForms.length > 0 ? (
         <div className="other-forms">
@@ -562,12 +599,16 @@ function ListView({
   setQuery,
   partyPower,
   setPartyPower,
+  theme,
+  setTheme,
 }: {
   data: Pokedex
   query: string
   setQuery: (value: string) => void
   partyPower: boolean
   setPartyPower: (value: boolean) => void
+  theme: Theme
+  setTheme: (value: Theme) => void
 }) {
   const inputRef = useRef<HTMLInputElement>(null)
   const normalized = query.trim().toLowerCase()
@@ -594,7 +635,10 @@ function ListView({
             Is it worth keeping? Check raid and PvP usefulness, Mega Evolutions and Max Battles.
           </p>
         </div>
-        <PartyToggle partyPower={partyPower} setPartyPower={setPartyPower} />
+        <div className="top-controls">
+          <PartyToggle partyPower={partyPower} setPartyPower={setPartyPower} />
+          <ThemeToggle theme={theme} setTheme={setTheme} />
+        </div>
       </header>
 
       <div className="search-wrap">
@@ -649,11 +693,17 @@ export default function App() {
   const [partyPower, setPartyPower] = useState(
     () => localStorage.getItem('pokeroles-party-power') !== 'off',
   )
+  const [theme, setTheme] = useState<Theme>(() => resolveInitialTheme())
   const [activeKey, setActiveKey] = useState<string | null>(() => routeKey())
 
   useEffect(() => {
     localStorage.setItem('pokeroles-party-power', partyPower ? 'on' : 'off')
   }, [partyPower])
+
+  useEffect(() => {
+    applyTheme(theme)
+    localStorage.setItem(THEME_STORAGE_KEY, theme)
+  }, [theme])
 
   useEffect(() => {
     const onHash = () => setActiveKey(routeKey())
@@ -712,6 +762,8 @@ export default function App() {
         data={data}
         partyPower={partyPower}
         setPartyPower={setPartyPower}
+        theme={theme}
+        setTheme={setTheme}
       />
     )
   }
@@ -722,6 +774,8 @@ export default function App() {
       setQuery={setQuery}
       partyPower={partyPower}
       setPartyPower={setPartyPower}
+      theme={theme}
+      setTheme={setTheme}
     />
   )
 }

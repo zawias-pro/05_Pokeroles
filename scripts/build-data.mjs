@@ -784,6 +784,31 @@ async function main() {
     card.otherForms = (byDex.get(card.dex) ?? []).filter((entry) => entry.key !== card.key)
   }
 
+  // Evolution family links from PvPoke's family graph, excluding same-dex forms.
+  const familyByPvpId = new Map()
+  for (const entry of pvpGm.pokemon) {
+    if (entry.family?.id) familyByPvpId.set(entry.speciesId, entry.family.id)
+  }
+  const cardsByFamily = new Map()
+  for (const card of outputCards) {
+    const family = familyByPvpId.get(card.key)
+    if (!family) continue
+    if (!cardsByFamily.has(family)) cardsByFamily.set(family, [])
+    cardsByFamily.get(family).push(card)
+  }
+  for (const card of outputCards) {
+    const family = familyByPvpId.get(card.key)
+    const members = family ? cardsByFamily.get(family) ?? [] : []
+    card.evolutions = members
+      .filter((member) => member.key !== card.key && member.dex !== card.dex && member.form === 'Normal')
+      .map((member) => ({
+        key: member.key,
+        displayName: member.displayName,
+        formLabel: member.formLabel,
+      }))
+      .sort((a, b) => a.displayName.localeCompare(b.displayName))
+  }
+
   // Strip null/empty fields lightly to keep the payload compact.
   const payload = {
     generatedAt: new Date().toISOString().slice(0, 10),

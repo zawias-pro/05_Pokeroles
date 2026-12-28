@@ -1,6 +1,6 @@
 # 05_Pokeroles
 
-Pokémon GO keeper reference: pick a Pokémon, check raid usefulness, PvP rankings in Great / Ultra / Master League (current and best historical rank), Mega Evolutions (in game and announced) and Dynamax / Gigantamax availability. No accounts, no verdict, English UI.
+Pokémon GO keeper reference: pick a Pokémon, check raid usefulness, PvP rankings in Great / Ultra / Master League (current and best historical rank), Mega Evolutions (in game and announced) and Dynamax / Gigantamax availability. Links to other forms and evolutions, light and dark mode, Party Power toggle. No accounts, English UI.
 
 ## Data sources
 

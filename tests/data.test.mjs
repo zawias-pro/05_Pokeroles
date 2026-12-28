@@ -60,6 +60,25 @@ test('shadow and regional forms carry separate PvP rankings and other form links
   assert.ok(charizard.shadow?.pvp?.great?.rank > 0)
 })
 
+test('evolution links connect family species without duplicating same-dex forms', () => {
+  const charizard = byKey.get('charizard')
+  assert.deepEqual(
+    charizard.evolutions.map((entry) => entry.displayName),
+    ['Charmander', 'Charmeleon'],
+  )
+  const eevee = byKey.get('eevee')
+  const eeveeNames = eevee.evolutions.map((entry) => entry.displayName)
+  assert.ok(eeveeNames.includes('Vaporeon'))
+  assert.ok(eeveeNames.includes('Sylveon'))
+  const raichu = byKey.get('raichu')
+  const raichuEvolutionNames = raichu.evolutions.map((entry) => entry.displayName)
+  assert.ok(raichuEvolutionNames.includes('Pikachu'))
+  assert.ok(raichuEvolutionNames.includes('Pichu'))
+  assert.equal(raichuEvolutionNames.includes('Alolan Raichu'), false)
+  const alolan = byKey.get('raichu_alolan')
+  assert.ok(alolan.evolutions.some((entry) => entry.displayName === 'Pikachu'))
+})
+
 test('no gym defender data is present', () => {
   const sample = JSON.stringify(byKey.get('blissey'))
   assert.equal(sample.includes('gym'), false)
