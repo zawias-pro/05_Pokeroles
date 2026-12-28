@@ -38,6 +38,20 @@ test('Pokémon without damaging moves have no raid rating', () => {
   assert.equal(byKey.get('smeargle').raid, null)
 })
 
+test('released PvPoke species missing from DialgaDex release flags are included', () => {
+  const dudunsparce = byKey.get('dudunsparce')
+  assert.ok(dudunsparce)
+  assert.equal(dudunsparce.displayName, 'Dudunsparce (Two-Segment)')
+  assert.equal(dudunsparce.form, 'Two')
+  assert.ok(dudunsparce.pvp.great.rank > 0)
+  assert.ok(dudunsparce.raid)
+  assert.ok(byKey.get('dunsparce').evolvesToKeys.includes('dudunsparce'))
+  const squawkabilly = byKey.get('squawkabilly')
+  assert.ok(squawkabilly)
+  assert.equal(squawkabilly.form, 'Green')
+  assert.ok(squawkabilly.pvp.great.rank > 0)
+})
+
 test('announced megas are marked and projected in raid tiers', () => {
   const meganium = byKey.get('meganium')
   assert.ok(meganium)

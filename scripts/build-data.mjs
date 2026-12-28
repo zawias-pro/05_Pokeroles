@@ -63,6 +63,8 @@ const PVP_OVERRIDES = {
   '128:Paldea_blaze': 'tauros_blaze',
   '128:Paldea_combat': 'tauros_combat',
   '150:A': 'mewtwo_armored',
+  '931:Green': 'squawkabilly',
+  '982:Two': 'dudunsparce',
   '194:Paldea': 'wooper_paldean',
   '413:Normal': 'wormadam_plant',
   '421:Sunny': 'cherrim_sunny',
@@ -161,6 +163,8 @@ function prettyForm(form) {
     Crowned_sword: 'Crowned Sword',
     Crowned_shield: 'Crowned Shield',
     Galarian_standard: 'Galarian',
+    Two: 'Two-Segment',
+    Three: 'Three-Segment',
   }
   return aliases[form] ?? form.replaceAll('_', ' ')
 }
@@ -1217,6 +1221,7 @@ async function main() {
   // data for stats, moves, release state and raid calculations.
   const cards = []
   const unmatchedPvp = []
+  const releasedByPvpoke = new Set()
   for (const pvpEntry of pvpNonShadowNonMega) {
     let dialgaEntry = null
     for (const candidate of dialgaByDex.get(pvpEntry.dex) ?? []) {
@@ -1247,7 +1252,10 @@ async function main() {
       continue
     }
     const isMaxAvailable = maxAvailableTargets.has(`${dialgaEntry.id}:${norm(dialgaEntry.form)}`)
-    if (!dialgaEntry.released && !isMaxAvailable) continue
+    if (pvpEntry.released && !dialgaEntry.released) {
+      releasedByPvpoke.add(`${dialgaEntry.id}:${dialgaEntry.form}`)
+    }
+    if (!dialgaEntry.released && !pvpEntry.released && !isMaxAvailable) continue
     cards.push({
       pvpId: pvpEntry.speciesId,
       dialga: dialgaEntry,
@@ -1265,7 +1273,11 @@ async function main() {
   if (hiddenPowerMove) hiddenPowerMove.type = 'None'
   const fastMoveMap = moveMap(dialgaFm)
   const chargedMoveMap = moveMap(dialgaCm)
-  const jbPkm = dialgaPkm.filter((entry) => activeForms(entry.id).includes(entry.form))
+  const jbPkm = dialgaPkm
+    .filter((entry) => activeForms(entry.id).includes(entry.form))
+    .map((entry) =>
+      releasedByPvpoke.has(`${entry.id}:${entry.form}`) ? { ...entry, released: true } : entry,
+    )
   for (const entry of announcedMegas) {
     if (!jbPkm.some((existing) => existing.id === entry.id && existing.form === entry.form)) {
       jbPkm.push(entry)

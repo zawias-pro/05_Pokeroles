@@ -28,5 +28,5 @@ npm run lint
 
 - Mapping between PvPoke species, DialgaDex forms and Hub slugs is explicit in `scripts/build-data.mjs`; missing combat forms fail loudly in the build log.
 - Historical PvP ranks come from one commit per month, so the shown date is the snapshot month.
-- Max Battle availability comes from the Hub category lists; Duraludon is included even though DialgaDex still marks it unreleased.
+- Max Battle availability comes from the Hub category lists. A card is also included when DialgaDex still marks its form unreleased but PvPoke lists that species as released (for example Dudunsparce and Squawkabilly).
 - App is a static Vite + React + TypeScript site; `public/data/pokedex.json` is embedded at build time.
