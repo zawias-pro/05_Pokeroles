@@ -10,7 +10,7 @@ import {
   type ReactNode,
   type RefObject,
 } from 'react'
-import type { Card, League, Moveset, Pokedex, Pvp, Raid, RaidBase } from './types'
+import type { Card, League, Pokedex, Pvp, Raid, RaidBase } from './types'
 import {
   isSearchActive,
   matchesQuery,
@@ -112,6 +112,7 @@ function TrendDetails({
       label: leagueLabel(key, leagues),
       short: key.charAt(0).toUpperCase() + key.slice(1),
       trend: pvp[key]?.trend ?? '',
+      xl: pvp[key]?.xl ?? false,
     }))
     .filter((row) => /[SABCD]/.test(row.trend))
   if (rows.length === 0) return null
@@ -175,11 +176,19 @@ function TrendDetails({
             <div className="trend-row" key={row.key}>
               <div className="trend-head">
                 <span className="trend-label">{row.label}</span>
-                {current ? (
-                  <GradeBadge grade={current} size="small" />
-                ) : (
-                  <span className="trend-unranked">not ranked now</span>
-                )}
+                <span className="trend-meta">
+                  <span
+                    className={`xl-tag${row.xl ? ' is-needed' : ''}`}
+                    title={row.xl ? 'Requires Candy XL' : 'No Candy XL needed'}
+                  >
+                    {row.xl ? 'XL candy needed' : 'No XL candy needed'}
+                  </span>
+                  {current ? (
+                    <GradeBadge grade={current} size="small" />
+                  ) : (
+                    <span className="trend-unranked">not ranked now</span>
+                  )}
+                </span>
               </div>
               <svg
                 className="trend-chart"
@@ -304,18 +313,6 @@ function VerdictLine({ verdict }: { verdict: Verdict }) {
   )
 }
 
-function MovesetLine({ moveset }: { moveset: Moveset }) {
-  return (
-    <span className="moveset">
-      {moveset.fast}
-      {moveset.eliteFast ? <em className="elite-tag">Elite</em> : null}
-      <span className="slash">/</span>
-      {moveset.charged}
-      {moveset.eliteCharged ? <em className="elite-tag">Elite</em> : null}
-    </span>
-  )
-}
-
 function BoardSection({
   title,
   link,
@@ -397,14 +394,6 @@ function GradeSlot({
   )
 }
 
-function RaidDetail({ raid }: { raid: RaidBase }) {
-  return (
-    <span className="row-detail">
-      for {raid.types.join('/')}: <MovesetLine moveset={raid.moveset} />
-    </span>
-  )
-}
-
 function RaidModeLine({
   label,
   raid,
@@ -414,17 +403,17 @@ function RaidModeLine({
   raid: RaidBase
   projected: boolean
 }) {
-  const baseVerdict = raidTierVerdict(raid.tier)
-  const verdict = projected
-    ? { ...baseVerdict, label: `Projected: ${baseVerdict.label}` }
-    : baseVerdict
   return (
     <div className="raid-mode">
       <span className="raid-mode-label">{label}</span>
       <div className="raid-mode-body">
-        <BoardCombo verdict={verdict}>
-          <RaidDetail raid={raid} />
-        </BoardCombo>
+        {raid.entries.map((entry) => {
+          const baseVerdict = raidTierVerdict(entry.tier, entry.type)
+          const verdict = projected
+            ? { ...baseVerdict, label: `Projected: ${baseVerdict.label}` }
+            : baseVerdict
+          return <BoardCombo key={entry.type} verdict={verdict} />
+        })}
       </div>
     </div>
   )
@@ -434,7 +423,7 @@ function RaidModes({ raid, projected = false }: { raid: Raid; projected?: boolea
   return (
     <div className="raid-modes">
       <RaidModeLine label="Solo" raid={raid} projected={projected} />
-      <RaidModeLine label="Party Power" raid={raid.party2} projected={projected} />
+      <RaidModeLine label="Party Power (2)" raid={raid.party2} projected={projected} />
     </div>
   )
 }
@@ -567,19 +556,30 @@ function Detail({ card, data }: { card: Card; data: Pokedex }) {
 
         <BoardSection title="PvP" link={pvpLink}>
           {pvpRows.length > 0 ? (
-            pvpRows.map((row) => (
-              <VariantRow key={row.label} variant={row.label}>
-                <BoardCombo verdict={row.best.verdict}>
-                  <span className="row-detail">Best in {leagueLabel(row.best.league, data.leagues)}</span>
-                </BoardCombo>
-                <TrendDetails
-                  pvp={row.pvp}
-                  months={data.historyMonths}
-                  leagues={data.leagues}
-                  title={row.label === 'Shadow' ? 'Shadow PvP grade history' : 'PvP (base) grade history'}
-                />
-              </VariantRow>
-            ))
+            pvpRows.map((row) => {
+              const bestXl = row.pvp[row.best.league]?.xl ?? false
+              return (
+                <VariantRow key={row.label} variant={row.label}>
+                  <BoardCombo verdict={row.best.verdict}>
+                    <span className="row-detail">
+                      Best in {leagueLabel(row.best.league, data.leagues)}{' '}
+                      <span
+                        className={`xl-tag${bestXl ? ' is-needed' : ''}`}
+                        title={bestXl ? 'Requires Candy XL' : 'No Candy XL needed'}
+                      >
+                        {bestXl ? 'XL candy needed' : 'No XL candy needed'}
+                      </span>
+                    </span>
+                  </BoardCombo>
+                  <TrendDetails
+                    pvp={row.pvp}
+                    months={data.historyMonths}
+                    leagues={data.leagues}
+                    title={row.label === 'Shadow' ? 'Shadow PvP grade history' : 'PvP (base) grade history'}
+                  />
+                </VariantRow>
+              )
+            })
           ) : (
             <p className="row-muted section-empty">Not ranked in PvP</p>
           )}
@@ -1002,10 +1002,9 @@ export default function App() {
       }
       event.preventDefault()
     }
-    const hadQuery = query.trim().length > 0
-    if (hadQuery) setQuery('')
+    if (query.trim().length > 0) setQuery('')
+    inputRef.current?.blur()
     window.location.hash = `#/pokemon/${encodeURIComponent(key)}`
-    if (hadQuery) inputRef.current?.focus()
   }
 
   const goHome = (event?: ReactMouseEvent<HTMLAnchorElement>) => {
@@ -1022,6 +1021,7 @@ export default function App() {
       event.preventDefault()
     }
     setQuery('')
+    inputRef.current?.blur()
     window.location.hash = '#/'
   }
 

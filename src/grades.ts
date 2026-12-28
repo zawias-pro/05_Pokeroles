@@ -33,6 +33,20 @@ const RAID_LABELS: Record<GradeLetter, string> = {
   D: 'Not a raid pick',
 }
 
+const RAID_TYPE_PREFIX: Record<GradeLetter, string> = {
+  S: 'Top-tier',
+  A: 'Strong',
+  B: 'Good',
+  C: 'Niche',
+  D: '',
+}
+
+function raidLabel(letter: GradeLetter, attackType?: string): string {
+  if (!attackType) return RAID_LABELS[letter]
+  if (letter === 'D') return `Not a raid pick for ${attackType}`
+  return `${RAID_TYPE_PREFIX[letter]} ${attackType} attacker`
+}
+
 const PVP_LABELS: Record<GradeLetter, string> = {
   S: 'Top meta',
   A: 'Strong meta',
@@ -49,7 +63,7 @@ const RAID_TIER_LETTERS: Record<string, GradeLetter> = {
   F: 'D',
 }
 
-export function raidTierVerdict(tier: string): Verdict {
+export function raidTierVerdict(tier: string, attackType?: string): Verdict {
   const normalized = tier.toUpperCase()
   const letter =
     /^S+$/.test(normalized) || normalized === 'S+' || normalized === 'MRAY'
@@ -58,7 +72,7 @@ export function raidTierVerdict(tier: string): Verdict {
   if (!letter) throw new Error(`Unknown raid tier: ${tier}`)
   const tone: Grade['tone'] =
     letter === 'S' ? 's' : letter === 'A' ? 'a' : letter === 'B' ? 'b' : letter === 'C' ? 'c' : 'd'
-  return { letter, tone, label: RAID_LABELS[letter] }
+  return { letter, tone, label: raidLabel(letter, attackType) }
 }
 
 export function pvpVerdict(rank: number, total: number): Verdict {

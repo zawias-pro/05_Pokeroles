@@ -27,6 +27,13 @@ test('raid tiers map to five UI grades', () => {
   assert.equal(raidTierVerdict('F').letter, 'D')
 })
 
+test('raid verdicts name the attack type when given', () => {
+  assert.equal(raidTierVerdict('S', 'Grass').label, 'Top-tier Grass attacker')
+  assert.equal(raidTierVerdict('A', 'Steel').label, 'Strong Steel attacker')
+  assert.equal(raidTierVerdict('B', 'Bug').label, 'Good Bug attacker')
+  assert.equal(raidTierVerdict('F', 'Normal').label, 'Not a raid pick for Normal')
+})
+
 test('raid and PvP verdicts read differently', () => {
   assert.equal(raidTierVerdict('A').label, 'Strong raid attacker')
   assert.equal(pvpVerdict(40, 1000).label, 'Strong meta')

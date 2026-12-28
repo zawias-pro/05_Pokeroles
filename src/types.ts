@@ -4,17 +4,14 @@ export type StatBlock = {
   baseDefense: number
 }
 
-export type Moveset = {
-  fast: string
-  charged: string
-  eliteFast?: boolean
-  eliteCharged?: boolean
+export type RaidEntry = {
+  type: string
+  tier: string
 }
 
 export type RaidBase = {
   tier: string
-  types: string[]
-  moveset: Moveset
+  entries: RaidEntry[]
 }
 
 export type Raid = RaidBase & {
@@ -34,6 +31,7 @@ export type PvpLeague = {
   bestRank: number | null
   bestMonth: string | null
   trend?: string
+  xl: boolean
   moveset: PvpMoveset | null
 }
 

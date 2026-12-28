@@ -608,13 +608,21 @@ function tierScore(tier) {
   throw new Error(`Unknown DialgaDex tier: ${tier}`)
 }
 
-function movesetPayload(entry) {
-  return {
-    fast: entry.fm,
-    charged: entry.cm,
-    ...(entry.fm_is_elite ? { eliteFast: true } : {}),
-    ...(entry.cm_is_elite ? { eliteCharged: true } : {}),
-  }
+function raidGradeLetter(tier) {
+  const normalized = tier.toUpperCase()
+  if (/^S+$/.test(normalized) || normalized === 'S+' || normalized === 'MRAY') return 'S'
+  return { A: 'A', B: 'B', C: 'C', D: 'D', F: 'D' }[normalized]
+}
+
+function pvpNeedsXlCandy(stats, cp) {
+  const cpAtLevel41 = Math.floor(
+    ((stats.atk + 15) *
+      Math.sqrt(stats.def + 15) *
+      Math.sqrt(stats.hp + 15) *
+      Math.pow(0.795300006866455, 2)) /
+      10,
+  )
+  return cpAtLevel41 < cp + 150
 }
 
 function buildRaidTierModel(fastMoves, chargedMoves, jbPkm) {
@@ -819,19 +827,20 @@ function buildRaidTierModel(fastMoves, chargedMoves, jbPkm) {
 
   function pickBestType(typeEntries) {
     if (!typeEntries || typeEntries.length === 0) return null
-    let bestScore = -Infinity
-    for (const entry of typeEntries) {
-      bestScore = Math.max(bestScore, tierScore(entry.tier))
-    }
-    const top = typeEntries
-      .filter((entry) => tierScore(entry.tier) === bestScore)
-      .sort(
-        (a, b) =>
-          b.rat - a.rat || POKEMON_TYPES.indexOf(a.type) - POKEMON_TYPES.indexOf(b.type),
-      )
-    const winner = top[0]
-    const types = [...new Set(top.map((entry) => entry.type))].slice(0, 2)
-    return { tier: winner.tier, types, moveset: movesetPayload(winner) }
+    const sorted = [...typeEntries].sort(
+      (a, b) =>
+        tierScore(b.tier) - tierScore(a.tier) ||
+        b.rat - a.rat ||
+        POKEMON_TYPES.indexOf(a.type) - POKEMON_TYPES.indexOf(b.type),
+    )
+    const winner = sorted[0]
+    const bestGrade = raidGradeLetter(winner.tier)
+    const sameGrade = sorted.filter((entry) => raidGradeLetter(entry.tier) === bestGrade)
+    const entries = (['S', 'A', 'B'].includes(bestGrade) ? sameGrade : [winner]).map((entry) => ({
+      type: entry.type,
+      tier: entry.tier,
+    }))
+    return { tier: winner.tier, entries }
   }
 
   function rankRaidTiers(announcedCandidates) {
@@ -1180,6 +1189,9 @@ async function main() {
     ...new Set(LEAGUES.flatMap((league) => Object.keys(historySnapshots[league.id] ?? {}))),
   ].sort()
 
+  const pvpStatsById = new Map(
+    pvpGm.pokemon.filter((entry) => entry.baseStats).map((entry) => [entry.speciesId, entry.baseStats]),
+  )
   const { shadowByBase } = buildPvpLabelMaps(pvpGm)
   const pvpNonShadowNonMega = pvpGm.pokemon.filter(
     (entry) =>
@@ -1372,6 +1384,8 @@ async function main() {
   // PvP payload helper.
   function pvpPayload(pvpId) {
     if (!pvpId) return null
+    const stats = pvpStatsById.get(pvpId)
+    if (!stats) throw new Error(`Missing PvP base stats for ${pvpId}`)
     const result = {}
     for (const league of LEAGUES) {
       const current = leagueData[league.id].map.get(pvpId)
@@ -1394,6 +1408,7 @@ async function main() {
         bestRank: best?.rank ?? null,
         bestMonth: best?.month ?? null,
         trend,
+        xl: pvpNeedsXlCandy(stats, league.cp),
         moveset: current
           ? {
               fast: pvpMoveLabel(current.moveset[0]),

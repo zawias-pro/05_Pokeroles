@@ -1,6 +1,6 @@
 # 05_Pokeroles
 
-Pokémon GO keeper reference: pick a Pokémon, check raid usefulness, PvP rankings in Great / Ultra / Master League (current and best historical rank), Mega Evolutions (in game and announced) and Dynamax / Gigantamax availability. Links to other forms and evolutions, light and dark mode, Party Power toggle. No accounts, English UI.
+Pokémon GO keeper reference: pick a Pokémon, check raid usefulness, PvP rankings in Great / Ultra / Master League (current and best historical rank), Mega Evolutions (in game and announced) and Dynamax / Gigantamax availability. Links to other forms and evolutions, light and dark mode, Solo and Party Power (2) raid modes. No accounts, English UI.
 
 ## Data sources
 
@@ -9,7 +9,7 @@ Pokémon GO keeper reference: pick a Pokémon, check raid usefulness, PvP rankin
 - **[PvPoke](https://github.com/pvpoke/pvpoke)** (MIT): current `rankings-{1500,2500,10000}.json` for Great / Ultra / Master plus monthly git-history snapshots since 2020 for the best historical rank.
 - **[Pokémon GO Hub database](https://db.pokemongohub.net)**: Dynamax and Gigantamax availability lists and Max Battle attacker / tank rankings. Respects robots.txt.
 
-Raid rankings are calculated locally from Game Master stats and moves with a DialgaDex/GamePress-style comprehensive DPS model at level 40, neutral target. Two rankings are generated: solo and Party Power with 2 players; the UI defaults to Party Power on and has a toggle. The ranking pool includes base forms, shadows and released or announced Megas. The UI shows letter grades and short verdicts instead of raw stats.
+Raid rankings are calculated locally from Game Master stats and moves with a DialgaDex/GamePress-style comprehensive DPS model at level 40, neutral target. Two rankings are generated: Solo and Party Power (2 players); the card shows both for every variant. Every attack type tied with the Pokémon's best grade gets its own verdict line (for example Top-tier Psychic attacker), including off-type attackers, instead of movesets. The ranking pool includes base forms, shadows and released or announced Megas. The UI shows letter grades and short verdicts instead of raw stats. PvP leagues show whether reaching the CP cap needs Candy XL, following PvPoke's rule.
 
 ## Commands
 

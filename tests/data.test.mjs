@@ -18,10 +18,10 @@ test('Charizard has raid tiers, PvP history, megas and Max availability', () => 
   const card = byKey.get('charizard')
   assert.ok(card)
   assert.ok(card.raid.tier)
-  assert.ok(card.raid.types.length > 0)
-  assert.ok(card.raid.moveset.fast)
+  assert.ok(card.raid.entries.length > 0)
+  assert.ok(card.raid.entries.every((entry) => entry.type && entry.tier))
   assert.ok(card.raid.party2.tier)
-  assert.ok(card.raid.party2.moveset.fast)
+  assert.ok(card.raid.party2.entries.length > 0)
   assert.ok(card.pvp.great.rank > 0)
   assert.ok(card.pvp.great.bestRank <= card.pvp.great.rank)
   assert.ok(/^\d{4}-\d{2}$/.test(card.pvp.great.bestMonth))
@@ -46,7 +46,7 @@ test('announced megas are marked and projected in raid tiers', () => {
   assert.equal(mega.announced, true)
   assert.equal(mega.released, false)
   assert.ok(mega.raid.tier)
-  assert.ok(mega.raid.types.length > 0)
+  assert.ok(mega.raid.entries.length > 0)
 })
 
 test('Max cards expose GO Hub URLs with Gigantamax preferred', () => {
@@ -60,13 +60,24 @@ test('raid tiers follow DialgaDex type-affinity ranking', () => {
   const tangrowth = byKey.get('tangrowth')
   assert.ok(tangrowth)
   assert.equal(tangrowth.raid.tier, 'B')
-  assert.deepEqual(tangrowth.raid.types, ['Grass'])
-  assert.equal(tangrowth.raid.moveset.fast, 'Vine Whip')
-  assert.equal(tangrowth.raid.moveset.charged, 'Power Whip')
+  assert.deepEqual(tangrowth.raid.entries, [{ type: 'Grass', tier: 'B' }])
   assert.match(tangrowth.shadow.raid.tier, /^S+$/)
-  assert.deepEqual(tangrowth.shadow.raid.types, ['Grass'])
-  assert.equal(tangrowth.shadow.raid.moveset.fast, 'Vine Whip')
-  assert.equal(tangrowth.shadow.raid.moveset.charged, 'Power Whip')
+  assert.deepEqual(tangrowth.shadow.raid.entries, [
+    { type: 'Grass', tier: tangrowth.shadow.raid.tier },
+  ])
+  assert.equal(byKey.get('mewtwo').raid.entries.length, 1)
+})
+
+test('raid entries list every best-grade attack type separately', () => {
+  const mega = byKey.get('mewtwo').mega.find((item) => item.name === 'Mega Mewtwo Y')
+  assert.ok(mega)
+  const types = mega.raid.entries.map((entry) => entry.type)
+  assert.ok(types.length > 1)
+  for (const type of ['Psychic', 'Ghost', 'Ice', 'Normal', 'Electric', 'Fighting']) {
+    assert.ok(types.includes(type), `missing ${type} raid role`)
+  }
+  assert.ok(!types.includes('Fire'), 'lower-grade type should be omitted')
+  assert.ok(mega.raid.entries.every((entry) => /^S+$/.test(entry.tier)))
 })
 
 test('shadow and regional forms carry separate PvP rankings and other form links', () => {
@@ -141,6 +152,15 @@ test('PvP history trends align with months and use valid grades', () => {
     assert.match(trend, /^[SABCD-]+$/)
   }
   assert.match(charizard.shadow.pvp.great.trend, /^[SABCD-]+$/)
+})
+
+test('PvP leagues mark whether XL candy is needed', () => {
+  assert.equal(byKey.get('azumarill').pvp.great.xl, true)
+  const charizard = byKey.get('charizard')
+  assert.equal(charizard.pvp.great.xl, false)
+  assert.equal(charizard.pvp.ultra.xl, false)
+  assert.equal(charizard.pvp.master.xl, true)
+  assert.equal(charizard.shadow.pvp.master.xl, true)
 })
 
 test('no gym defender data is present', () => {
