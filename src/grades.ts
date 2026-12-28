@@ -1,4 +1,4 @@
-export type GradeLetter = 'S' | 'A' | 'B' | 'C' | 'D'
+export type GradeLetter = 'SS' | 'S' | 'A' | 'B' | 'C' | 'D'
 
 export type Grade = {
   letter: GradeLetter
@@ -26,6 +26,7 @@ export function gradeForRank(rank: number, total: number): Grade {
 }
 
 const RAID_LABELS: Record<GradeLetter, string> = {
+  SS: 'Top-tier raid attacker',
   S: 'Top-tier raid attacker',
   A: 'Strong raid attacker',
   B: 'Good raid attacker',
@@ -34,6 +35,7 @@ const RAID_LABELS: Record<GradeLetter, string> = {
 }
 
 const PVP_LABELS: Record<GradeLetter, string> = {
+  SS: 'Top meta',
   S: 'Top meta',
   A: 'Strong meta',
   B: 'Viable',
@@ -51,18 +53,40 @@ export function pvpVerdict(rank: number, total: number): Verdict {
   return { ...grade, label: PVP_LABELS[grade.letter] }
 }
 
-const MAX_ATTACK_LABELS: Record<GradeLetter, string> = {
-  S: 'Top Max attacker',
-  A: 'Strong Max attacker',
-  B: 'Useful Max attacker',
-  C: 'Situational Max attacker',
-  D: 'Weak Max attacker',
+const MAX_ATTACK_LABELS: Record<'top' | 'strong' | 'useful' | 'situational' | 'weak', string> = {
+  top: 'Top Max attacker',
+  strong: 'Strong Max attacker',
+  useful: 'Useful Max attacker',
+  situational: 'Situational Max attacker',
+  weak: 'Weak Max attacker',
 }
 
-export function maxAttackVerdict(rank: number): Verdict {
-  const letter: GradeLetter = rank <= 2 ? 'S' : rank <= 4 ? 'A' : rank <= 7 ? 'B' : rank <= 10 ? 'C' : 'D'
-  const tone = letter.toLowerCase() as Grade['tone']
-  return { letter, tone, label: MAX_ATTACK_LABELS[letter] }
+export function maxAttackVerdict(rank: number, tier?: string): Verdict {
+  const hubTier = tier?.toUpperCase().replace(/[^A-Z]/g, '')
+  const letter: GradeLetter =
+    hubTier === 'SS' || hubTier === 'S' || hubTier === 'A' || hubTier === 'B' || hubTier === 'C' || hubTier === 'D'
+      ? (hubTier as GradeLetter)
+      : rank <= 2
+        ? 'S'
+        : rank <= 4
+          ? 'A'
+          : rank <= 7
+            ? 'B'
+            : rank <= 10
+              ? 'C'
+              : 'D'
+  const tone: Grade['tone'] = letter === 'SS' || letter === 'S' ? 's' : letter === 'A' ? 'a' : letter === 'B' ? 'b' : letter === 'C' ? 'c' : 'd'
+  const key =
+    letter === 'SS' || letter === 'S'
+      ? 'top'
+      : letter === 'A'
+        ? 'strong'
+        : letter === 'B'
+          ? 'useful'
+          : letter === 'C'
+            ? 'situational'
+            : 'weak'
+  return { letter, tone, label: MAX_ATTACK_LABELS[key] }
 }
 
 export function isViable(grade: Grade): boolean {

@@ -33,8 +33,11 @@ test('viable covers S, A and B only', () => {
   assert.equal(isViable(gradeForRank(900, 1000)), false)
 })
 
-test('max attacker verdicts rank top-10 placements', () => {
+test('max attacker verdicts use Hub tier when present and rank as fallback', () => {
+  assert.equal(maxAttackVerdict(1, 'SS').letter, 'SS')
+  assert.equal(maxAttackVerdict(1, 'SS').label, 'Top Max attacker')
+  assert.equal(maxAttackVerdict(3, 'A').letter, 'A')
+  assert.equal(maxAttackVerdict(3, 'A').label, 'Strong Max attacker')
   assert.equal(maxAttackVerdict(1).letter, 'S')
-  assert.equal(maxAttackVerdict(4).letter, 'A')
   assert.equal(maxAttackVerdict(9).letter, 'C')
 })
