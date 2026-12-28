@@ -1291,9 +1291,17 @@ async function main() {
       gigantamax: false,
       attack: [],
       tank: [],
+      dynamaxSlug: null,
+      gigantamaxSlug: null,
     }
-    if (dynamaxSlugs.has(slug)) state.dynamax = true
-    if (gigantamaxSlugs.has(slug)) state.gigantamax = true
+    if (dynamaxSlugs.has(slug)) {
+      state.dynamax = true
+      state.dynamaxSlug ??= slug
+    }
+    if (gigantamaxSlugs.has(slug)) {
+      state.gigantamax = true
+      state.gigantamaxSlug ??= slug
+    }
     if (!state.dynamax && !state.gigantamax) continue
     for (const item of hubAttackers.get(slug) ?? []) state.attack.push(item)
     for (const item of hubTanks.get(slug) ?? []) state.tank.push(item)
@@ -1406,7 +1414,20 @@ async function main() {
       ? finalizeRaid(raidRanking.released, `${raidKey}|shadow`)
       : null
     const megas = card.dialga.form === 'Normal' ? (megaByDex.get(card.dialga.id) ?? []) : []
-    const max = maxByCardKey.get(`${card.dialga.id}:${card.dialga.form}`) ?? null
+    const maxState = maxByCardKey.get(`${card.dialga.id}:${card.dialga.form}`) ?? null
+    const max = maxState
+      ? {
+          dynamax: maxState.dynamax,
+          gigantamax: maxState.gigantamax,
+          attack: maxState.attack,
+          tank: maxState.tank,
+          hubUrl: maxState.gigantamaxSlug
+            ? `${HUB_BASE}/pokemon/${maxState.gigantamaxSlug}`
+            : maxState.dynamaxSlug
+              ? `${HUB_BASE}/pokemon/${maxState.dynamaxSlug}`
+              : null,
+        }
+      : null
     return {
       key,
       dex: card.dex,

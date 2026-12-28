@@ -49,6 +49,13 @@ test('announced megas are marked and projected in raid tiers', () => {
   assert.ok(mega.raid.types.length > 0)
 })
 
+test('Max cards expose GO Hub URLs with Gigantamax preferred', () => {
+  assert.equal(byKey.get('gengar')?.max?.hubUrl, 'https://db.pokemongohub.net/pokemon/94-Gigantamax')
+  assert.equal(byKey.get('charizard')?.max?.hubUrl, 'https://db.pokemongohub.net/pokemon/6-Gigantamax')
+  assert.equal(byKey.get('bulbasaur')?.max?.hubUrl, 'https://db.pokemongohub.net/pokemon/1-Dynamax')
+  assert.equal(byKey.get('ditto')?.max, null)
+})
+
 test('raid tiers follow DialgaDex type-affinity ranking', () => {
   const tangrowth = byKey.get('tangrowth')
   assert.ok(tangrowth)

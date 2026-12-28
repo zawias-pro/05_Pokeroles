@@ -76,6 +76,7 @@ export type MaxBattle = {
   gigantamax: boolean
   attack: MaxAttack[]
   tank: MaxTank[]
+  hubUrl: string | null
 }
 
 export type OtherForm = {

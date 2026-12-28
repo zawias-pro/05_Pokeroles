@@ -12,11 +12,10 @@ import {
 import type { Card, League, Moveset, Pokedex, Pvp, RaidBase } from './types'
 import {
   activeRaid,
-  filterCards,
-  LIST_FILTERS,
+  isSearchActive,
   matchesQuery,
   PAGE_SIZE,
-  type ListFilter,
+  SEARCH_MIN_LENGTH,
 } from './list'
 import {
   bestPvpLeague,
@@ -338,10 +337,31 @@ function MovesetLine({ moveset }: { moveset: Moveset }) {
   )
 }
 
-function BoardSection({ title, children }: { title: string; children: ReactNode }) {
+function BoardSection({
+  title,
+  link,
+  children,
+}: {
+  title: string
+  link?: { href: string; label: string }
+  children: ReactNode
+}) {
   return (
     <section className="board-section">
-      <h2 className="section-title">{title}</h2>
+      <div className="section-head">
+        <h2 className="section-title">{title}</h2>
+        {link ? (
+          <a
+            className="section-link"
+            href={link.href}
+            target="_blank"
+            rel="noopener"
+            aria-label={`Open ${link.label} (external site)`}
+          >
+            {link.label} <span aria-hidden="true">↗</span>
+          </a>
+        ) : null}
+      </div>
       {children}
     </section>
   )
@@ -410,8 +430,6 @@ function ListGrades({ card, partyPower }: { card: Card; partyPower: boolean }) {
   const raid = activeRaid(card.raid, partyPower)
   const raidV = raid ? raidTierVerdict(raid.tier) : null
   const bestPvp = bestPvpLeague(card.pvp)
-  const shadowPvp = bestPvpLeague(card.shadow?.pvp ?? null)
-  const shadowViable = shadowPvp && isViable(shadowPvp.verdict) ? shadowPvp.verdict : null
   const topMax = [...(card.max?.attack ?? [])].sort(
     (a, b) => a.rank - b.rank || a.type.localeCompare(b.type),
   )[0]
@@ -420,7 +438,6 @@ function ListGrades({ card, partyPower }: { card: Card; partyPower: boolean }) {
     <span className="grades">
       <GradeSlot label="RAID" verdict={raidV} title="Normal raid" />
       <GradeSlot label="PvP" verdict={bestPvp?.verdict ?? null} title="Normal PvP" />
-      {shadowViable ? <GradeSlot label="Sh" verdict={shadowViable} title="Shadow PvP" /> : null}
       <GradeSlot label="DMAX" verdict={maxV} title="DMAX" />
     </span>
   )
@@ -451,6 +468,32 @@ function Detail({
   const shadowRaid = activeRaid(card.shadow?.raid ?? null, partyPower)
   const shadowRaidVerdict = shadowRaid ? raidTierVerdict(shadowRaid.tier) : null
   const shadowPvpBest = bestPvpLeague(card.shadow?.pvp ?? null)
+
+  const dialgaDexLink = {
+    href: `https://www.dialgadex.com/?p=${card.dex}&f=${encodeURIComponent(card.form)}`,
+    label: 'DialgaDex',
+  }
+  const pvpCandidates = [bestPvp, shadowPvpBest].filter(
+    (entry): entry is NonNullable<ReturnType<typeof bestPvpLeague>> => entry !== null,
+  )
+  let bestOverallPvp: (typeof pvpCandidates)[number] | null = null
+  for (const candidate of pvpCandidates) {
+    if (!bestOverallPvp || candidate.ratio < bestOverallPvp.ratio) {
+      bestOverallPvp = candidate
+    }
+  }
+  const bestPvpLeagueInfo = bestOverallPvp
+    ? data.leagues.find((league) => league.id === bestOverallPvp.league)
+    : null
+  const pvpLink = bestPvpLeagueInfo
+    ? {
+        href: `https://pvpoke.com/rankings/all/${bestPvpLeagueInfo.cp}/overall/`,
+        label: 'PvPoke',
+      }
+    : undefined
+  const maxLink = card.max?.hubUrl
+    ? { href: card.max.hubUrl, label: 'GO Hub' }
+    : undefined
 
   const pvpRows: Array<{
     label: string
@@ -500,7 +543,7 @@ function Detail({
       </header>
 
       <section className="verdict-board" aria-label="Verdicts">
-        <BoardSection title="RAID">
+        <BoardSection title="RAID" link={dialgaDexLink}>
           {raid && cardRaid ? (
             <VariantRow variant="Normal">
               <BoardCombo verdict={raid}>
@@ -527,7 +570,7 @@ function Detail({
           ) : null}
         </BoardSection>
 
-        <BoardSection title="PvP">
+        <BoardSection title="PvP" link={pvpLink}>
           {pvpRows.length > 0 ? (
             pvpRows.map((row) => (
               <VariantRow key={row.label} variant={row.label}>
@@ -547,7 +590,7 @@ function Detail({
           )}
         </BoardSection>
 
-        <BoardSection title="DMAX">
+        <BoardSection title="DMAX" link={maxLink}>
           {hasMaxRow ? (
             <div className="dmax-body">
               {maxAttack.map((item) => {
@@ -695,6 +738,7 @@ function SearchResults({
 
 function AppHeader({
   isDetail,
+  searchActive,
   query,
   setQuery,
   inputRef,
@@ -710,6 +754,7 @@ function AppHeader({
   onSeeAll,
 }: {
   isDetail: boolean
+  searchActive: boolean
   query: string
   setQuery: (value: string) => void
   inputRef: RefObject<HTMLInputElement | null>
@@ -753,7 +798,7 @@ function AppHeader({
               inputRef={inputRef}
               onEnter={onFirstResult}
             />
-            {isDetail && query.trim() ? (
+            {isDetail && searchActive ? (
               <SearchResults
                 results={dropdownResults}
                 total={totalResults}
@@ -784,44 +829,39 @@ function ListView({
   partyPower: boolean
   onOpenCard: (event: ReactMouseEvent<HTMLAnchorElement>, key: string) => void
 }) {
-  const [filter, setFilter] = useState<ListFilter>('top')
   const [visibleCount, setVisibleCount] = useState(PAGE_SIZE)
   const normalized = query.trim().toLowerCase()
-  const filtered = useMemo(() => {
-    if (normalized) return data.cards.filter((card) => matchesQuery(card, query))
-    return filterCards(data.cards, filter, partyPower)
-  }, [data.cards, filter, partyPower, query, normalized])
+  const searchActive = isSearchActive(query)
+  const filtered = useMemo(
+    () => (searchActive ? data.cards.filter((card) => matchesQuery(card, query)) : []),
+    [data.cards, query, searchActive],
+  )
   useEffect(() => {
     setVisibleCount(PAGE_SIZE)
-  }, [normalized, filter, partyPower])
+  }, [normalized])
   const shown = filtered.slice(0, visibleCount)
   const remaining = filtered.length - shown.length
-  const filterLabel = LIST_FILTERS.find((item) => item.id === filter)?.label ?? filter
-  const countText = normalized
-    ? `${filtered.length} of ${data.cards.length} Pokémon`
-    : filter === 'all'
-      ? `${data.cards.length} Pokémon`
-      : `${filtered.length} of ${data.cards.length} Pokémon (${filterLabel})`
+
+  if (!searchActive) {
+    return (
+      <main className="page">
+        <div className="search-idle">
+          <p className="hero-copy">What is it good for? Quick raid and PvP verdicts.</p>
+          <p className="search-hint">
+            Type at least {SEARCH_MIN_LENGTH} characters to search.
+          </p>
+        </div>
+        <Footer generatedAt={data.generatedAt} />
+      </main>
+    )
+  }
+
+  const countText = `${filtered.length} of ${data.cards.length} Pokémon`
 
   return (
     <main className="page">
       <div className="list-head">
-        <p className="hero-copy">What is it good for? Quick raid and PvP verdicts.</p>
         <span className="result-count">{countText}</span>
-      </div>
-
-      <div className="filter-row" role="group" aria-label="Filter Pokémon">
-        {LIST_FILTERS.map((item) => (
-          <button
-            key={item.id}
-            type="button"
-            className="filter-chip"
-            aria-pressed={filter === item.id}
-            onClick={() => setFilter(item.id)}
-          >
-            {item.label}
-          </button>
-        ))}
       </div>
 
       <div className="card-grid">
@@ -853,11 +893,7 @@ function ListView({
           )
         })}
       </div>
-      {filtered.length === 0 ? (
-        <p className="empty">
-          {normalized ? `No Pokémon match “${query}”.` : 'No Pokémon in this view.'}
-        </p>
-      ) : null}
+      {filtered.length === 0 ? <p className="empty">No Pokémon match “{query}”.</p> : null}
       {remaining > 0 ? (
         <button
           type="button"
@@ -882,7 +918,7 @@ export default function App() {
   const [theme, setTheme] = useState<Theme>(() => resolveInitialTheme())
   const [activeKey, setActiveKey] = useState<string | null>(() => routeKey())
   const inputRef = useRef<HTMLInputElement>(null)
-  const normalizedQuery = query.trim().toLowerCase()
+  const searchActive = isSearchActive(query)
 
   useEffect(() => {
     const onHash = () => setActiveKey(routeKey())
@@ -918,9 +954,9 @@ export default function App() {
     [data, activeKey],
   )
   const searchResults = useMemo(() => {
-    if (!normalizedQuery || !data) return []
+    if (!searchActive || !data) return []
     return data.cards.filter((card) => matchesQuery(card, query))
-  }, [data, query, normalizedQuery])
+  }, [data, query, searchActive])
 
   const openCard = (event: ReactMouseEvent<HTMLAnchorElement> | null, key: string) => {
     if (event) {
@@ -969,6 +1005,7 @@ export default function App() {
   const renderHeader = (isDetail: boolean) => (
     <AppHeader
       isDetail={isDetail}
+      searchActive={searchActive}
       query={query}
       setQuery={setQuery}
       inputRef={inputRef}
