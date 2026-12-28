@@ -1,0 +1,59 @@
+import assert from 'node:assert/strict'
+import { readFile } from 'node:fs/promises'
+import test from 'node:test'
+
+const data = JSON.parse(await readFile(new URL('../public/data/pokedex.json', import.meta.url), 'utf8'))
+const byKey = new Map(data.cards.map((card) => [card.key, card]))
+
+test('dataset has cards, three leagues and unique keys', () => {
+  assert.ok(data.cards.length > 1000)
+  assert.deepEqual(
+    data.leagues.map((league) => league.id),
+    ['great', 'ultra', 'master'],
+  )
+  assert.equal(byKey.size, data.cards.length)
+})
+
+test('Charizard has raid rank, PvP history, megas and Max availability', () => {
+  const card = byKey.get('charizard')
+  assert.ok(card)
+  assert.ok(card.raid.rank > 0)
+  assert.ok(card.raid.moveset.fast)
+  assert.ok(card.pvp.great.rank > 0)
+  assert.ok(card.pvp.great.bestRank <= card.pvp.great.rank)
+  assert.ok(/^\d{4}-\d{2}$/.test(card.pvp.great.bestMonth))
+  assert.deepEqual(
+    card.mega.map((mega) => mega.name),
+    ['Mega Charizard X', 'Mega Charizard Y'],
+  )
+  assert.equal(card.max?.dynamax, true)
+  assert.equal(card.max?.gigantamax, true)
+})
+
+test('announced megas are marked and projected in raid rank', () => {
+  const meganium = byKey.get('meganium')
+  assert.ok(meganium)
+  const mega = meganium.mega.find((item) => item.name === 'Mega Meganium')
+  assert.ok(mega)
+  assert.equal(mega.announced, true)
+  assert.equal(mega.released, false)
+  assert.ok(mega.raid.rank > 0)
+})
+
+test('shadow and regional forms carry separate PvP rankings and other form links', () => {
+  const raichu = byKey.get('raichu')
+  const alolan = byKey.get('raichu_alolan')
+  assert.ok(raichu)
+  assert.ok(alolan)
+  assert.ok(raichu.otherForms.some((form) => form.key === 'raichu_alolan'))
+  assert.ok(alolan.otherForms.some((form) => form.key === 'raichu'))
+
+  const charizard = byKey.get('charizard')
+  assert.ok(charizard.shadow?.raid?.rank > 0)
+  assert.ok(charizard.shadow?.pvp?.great?.rank > 0)
+})
+
+test('no gym defender data is present', () => {
+  const sample = JSON.stringify(byKey.get('blissey'))
+  assert.equal(sample.includes('gym'), false)
+})

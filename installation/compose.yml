@@ -1,0 +1,20 @@
+name: 05-pokeroles
+
+services:
+  frontend:
+    build:
+      context: ..
+      dockerfile: installation/frontend/Containerfile
+    restart: unless-stopped
+    expose:
+      - "8080"
+    healthcheck:
+      test: ["CMD-SHELL", "wget -q -O /dev/null http://127.0.0.1:8080/ || exit 1"]
+      interval: 10s
+      timeout: 5s
+      retries: 5
+
+networks:
+  default:
+    name: infra_proxy
+    external: true
