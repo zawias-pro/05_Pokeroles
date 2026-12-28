@@ -1,3 +1,4 @@
+import { readFileSync } from 'node:fs'
 import { mkdir, readFile, writeFile, access } from 'node:fs/promises'
 import { dirname, resolve } from 'node:path'
 import { fileURLToPath } from 'node:url'
@@ -18,10 +19,44 @@ const LEAGUES = [
   { id: 'master', label: 'Master League', cp: 10000 },
 ]
 
-const LEVEL_40_CPM = 0.7903
-const SHADOW_ATTACK = 1.2
-const SHADOW_DEFENSE = 0.8333333
-const HIDDEN_POWER = 'Hidden Power'
+const POKEMON_TYPES = [
+  'Normal', 'Fire', 'Water', 'Grass', 'Electric', 'Ice', 'Fighting', 'Poison',
+  'Ground', 'Flying', 'Psychic', 'Bug', 'Rock', 'Ghost', 'Dragon', 'Dark',
+  'Steel', 'Fairy',
+]
+
+// Attacking type -> [immune/resisted-0.39 types, resisted-0.625 types, super-effective types].
+const TYPE_EFFECT = {
+  Normal: [['Ghost'], ['Rock', 'Steel'], []],
+  Fire: [[], ['Dragon', 'Fire', 'Rock', 'Water'], ['Bug', 'Grass', 'Ice', 'Steel']],
+  Water: [[], ['Dragon', 'Grass', 'Water'], ['Fire', 'Ground', 'Rock']],
+  Grass: [[], ['Bug', 'Dragon', 'Fire', 'Flying', 'Grass', 'Poison', 'Steel'], ['Ground', 'Rock', 'Water']],
+  Electric: [['Ground'], ['Dragon', 'Electric', 'Grass'], ['Flying', 'Water']],
+  Ice: [[], ['Fire', 'Ice', 'Steel', 'Water'], ['Dragon', 'Flying', 'Grass', 'Ground']],
+  Fighting: [['Ghost'], ['Bug', 'Fairy', 'Flying', 'Poison', 'Psychic'], ['Dark', 'Ice', 'Normal', 'Rock', 'Steel']],
+  Poison: [['Steel'], ['Ghost', 'Ground', 'Poison', 'Rock'], ['Fairy', 'Grass']],
+  Ground: [['Flying'], ['Bug', 'Grass'], ['Electric', 'Fire', 'Poison', 'Rock', 'Steel']],
+  Flying: [[], ['Electric', 'Rock', 'Steel'], ['Bug', 'Fighting', 'Grass']],
+  Psychic: [['Dark'], ['Psychic', 'Steel'], ['Fighting', 'Poison']],
+  Bug: [[], ['Fairy', 'Fighting', 'Fire', 'Flying', 'Ghost', 'Poison', 'Steel'], ['Dark', 'Grass', 'Psychic']],
+  Rock: [[], ['Fighting', 'Ground', 'Steel'], ['Bug', 'Fire', 'Flying', 'Ice']],
+  Ghost: [['Normal'], ['Dark'], ['Ghost', 'Psychic']],
+  Dragon: [['Fairy'], ['Steel'], ['Dragon']],
+  Dark: [[], ['Dark', 'Fairy', 'Fighting'], ['Ghost', 'Psychic']],
+  Steel: [[], ['Electric', 'Fire', 'Steel', 'Water'], ['Fairy', 'Ice', 'Rock']],
+  Fairy: [[], ['Fire', 'Poison', 'Steel'], ['Dark', 'Dragon', 'Fighting']],
+}
+
+// DialgaDex's active form list, used to keep ranking pools identical to DialgaDex.
+const ACTIVE_FORM_OVERRIDES = JSON.parse(
+  readFileSync(new URL('./dialga-active-forms.json', import.meta.url), 'utf8'),
+)
+const activeForms = (id) => ACTIVE_FORM_OVERRIDES[id] ?? ['Normal']
+const LEVEL_40_CPM = Math.fround(0.7903)
+const RAID_BOSS_CPM = [undefined, 0.6, 0.67, 0.73, 0.79, 0.79, 0.79, 1.0, 0.79, 0.79]
+const RAID_BOSS_HP = [
+  undefined, 600, undefined, 3600, 9000, 15000, 22500, 20000, 25000, 25000,
+]
 
 const PVP_OVERRIDES = {
   '128:Paldea_aqua': 'tauros_aqua',
@@ -110,11 +145,6 @@ const norm = (value) =>
     .replaceAll('♂', 'm')
     .replace(/[^a-z0-9]/g, '')
 
-const round = (value, digits = 2) => {
-  const factor = 10 ** digits
-  return Math.round(value * factor) / factor
-}
-
 function prettyForm(form) {
   if (form === 'Normal') return ''
   const aliases = {
@@ -177,134 +207,748 @@ function moveMap(list) {
   return new Map(list.map((move) => [move.name, move]))
 }
 
-// Pokémon GO PvE damage model, port of the GamePress/DialgaDex comprehensive DPS
-// formulas at level 40, neutral target, level 1 party boost disabled.
+// Pokémon GO raid attacker model ported from DialgaDex calc.js and rankings.js:
+// type-affinity eDPS at level 40 with IV 15, mixed movesets, elite/shadow/mega,
+// and Jenks natural-breaks tiering per attack type and party size.
+function getEffectivenessMultAgainst(attackType, enemyTypes) {
+  const typeEffect = TYPE_EFFECT[attackType]
+  let mult = 1
+  for (const type of enemyTypes) {
+    if (typeEffect[0].includes(type)) mult *= 0.390625
+    else if (typeEffect[1].includes(type)) mult *= 0.625
+    else if (typeEffect[2].includes(type)) mult *= Math.fround(1.6)
+  }
+  return mult
+}
+
+function effectivenessAgainstTypes(types) {
+  const map = new Map()
+  for (const attackType of POKEMON_TYPES) {
+    map.set(attackType, getEffectivenessMultAgainst(attackType, types))
+  }
+  return map
+}
+
 function processDuration(ms) {
   return Math.round((ms / 1000) * 2) / 2
 }
 
 function processPower(move) {
-  const duration = processDuration(move.duration)
-  const modifier = (duration - move.duration / 1000) / duration
+  const newDuration = processDuration(move.duration)
+  const modifier = (newDuration - move.duration / 1000) / newDuration
   if (Math.abs(modifier) >= 0.199) return move.power * (1 + modifier)
   return move.power
 }
 
-function partyBoost(fastToChargedRatio, partySize) {
+function calcDamage(atk, def, power, modifiers) {
+  return 0.5 * power * (atk / def) * modifiers + 0.5
+}
+
+function getPartyBoost(fastToChargedRatio, partySize) {
+  if (partySize === 1) return 0
   const fastMovesPerBoost = partySize === 2 ? 18 : partySize === 3 ? 9 : partySize === 4 ? 6 : null
   if (!fastMovesPerBoost) return 0
   return Math.max(0, Math.min(fastToChargedRatio / fastMovesPerBoost, 1))
 }
 
-function combatDps(types, atk, def, hp, fast, charged, partySize = 1) {
-  const enemyDef = 180
-  const y = 1340 / def
-  const inCmDamage = 11670 / def
-  const x = 0.5 * -charged.energy_delta + 0.5 * fast.energy_delta + 0.5 * inCmDamage
-  const fastMult = types.includes(fast.type) && fast.name !== HIDDEN_POWER ? 1.2 : 1
-  const fastDamage = 0.5 * processPower(fast) * (atk / enemyDef) * fastMult + 0.5
-  const fastDps = fastDamage / processDuration(fast.duration)
-  const fastEps = fast.energy_delta / processDuration(fast.duration)
-  const chargedMult = types.includes(charged.type) ? 1.2 : 1
-  const chargedDamage = 0.5 * processPower(charged) * (atk / enemyDef) * chargedMult + 0.5
-  const chargedDps = chargedDamage / processDuration(charged.duration)
-  let chargedEps = -charged.energy_delta / processDuration(charged.duration)
-  if (charged.energy_delta === -100) {
-    const damageWindow = charged.damage_window_start / 1000
-    chargedEps =
-      (-charged.energy_delta + 0.5 * fast.energy_delta + 0.5 * y * damageWindow) /
-      processDuration(charged.duration)
+function getDps(
+  types,
+  atk,
+  def,
+  hp,
+  fm,
+  cm,
+  fmMult = 1,
+  cmMult = 1,
+  enemyDef = 180,
+  enemyY = null,
+  partySize = 1,
+) {
+  if (!fm || !cm) return 0
+  if (!enemyY) enemyY = { y_num: null, cm_num: null }
+  if (!enemyDef) enemyDef = 180
+  const y = (enemyY.y_num ? enemyY.y_num : 1340) / def
+  const inCmDmg = (enemyY.cm_num ? enemyY.cm_num : 11670) / def
+  const x = 0.5 * -cm.energy_delta + 0.5 * fm.energy_delta + 0.5 * inCmDmg
+
+  const fmDmgMult =
+    fmMult * (types.includes(fm.type) && fm.name !== 'Hidden Power' ? Math.fround(1.2) : 1)
+  const fmDmg = calcDamage(atk, enemyDef, processPower(fm), fmDmgMult)
+  const fmDps = fmDmg / processDuration(fm.duration)
+  const fmEps = fm.energy_delta / processDuration(fm.duration)
+
+  const fToCRatio =
+    ((hp / y) * -cm.energy_delta + processDuration(cm.duration) * (x - 0.5 * hp)) /
+    ((hp / y) * fm.energy_delta - processDuration(fm.duration) * (x - 0.5 * hp))
+  const ppBoost = getPartyBoost(fToCRatio, partySize)
+
+  const cmDmgMult = cmMult * (types.includes(cm.type) ? Math.fround(1.2) : 1)
+  const cmDmg = calcDamage(atk, enemyDef, processPower(cm), cmDmgMult)
+  const cmDps = cmDmg / processDuration(cm.duration)
+  const cmDpsAdjusted = cmDps * (1 + ppBoost)
+  let cmEps = -cm.energy_delta / processDuration(cm.duration)
+  if (cm.energy_delta === -100) {
+    cmEps = (-cm.energy_delta + 0.5 * fm.energy_delta) / processDuration(cm.duration)
   }
-  if (fastDps > chargedDps) return fastDps
-  const timeOnField = hp / y
-  const fastToChargedRatio =
-    (timeOnField * -charged.energy_delta +
-      processDuration(charged.duration) * (x - 0.5 * hp)) /
-    (timeOnField * fast.energy_delta - processDuration(fast.duration) * (x - 0.5 * hp))
-  const chargedDpsAdjusted = chargedDps * (1 + partyBoost(fastToChargedRatio, partySize))
-  const cycleDps =
-    (fastDps * chargedEps + chargedDpsAdjusted * fastEps) / (chargedEps + fastEps)
-  const dps =
-    cycleDps +
-    ((chargedDpsAdjusted - fastDps) / (chargedEps + fastEps)) * (0.5 - x / hp) * y
-  return fastDps > dps ? fastDps : Math.max(dps, 0)
+
+  if (fmDps > cmDps) return fmDps
+  const cycleDps = (fmDps * cmEps + cmDpsAdjusted * fmEps) / (cmEps + fmEps)
+  const dps = cycleDps + ((cmDpsAdjusted - fmDps) / (cmEps + fmEps)) * (0.5 - x / hp) * y
+  return fmDps > dps ? fmDps : dps > 0 ? dps : 0
 }
 
-function combatTdo(dps, def, hp) {
-  const y = 1340 / def
+function getTdo(dps, hp, def, enemyY) {
+  const y = (enemyY && enemyY.y_num ? enemyY.y_num : 1340) / def
   return dps * (hp / y)
 }
 
-function equivalentDps(dps, tdo) {
-  const partySize = 6
-  const rejoinTime = 10
-  const respawnTime = 1
-  const enemyHp = 1_000_000_000
-  const timeOnField = tdo / dps
-  const lives = enemyHp / tdo
-  const deaths = lives - 0.5
-  const relobbies = deaths / partySize - 0.5
-  const timeToWin =
-    lives * timeOnField + (deaths - relobbies) * respawnTime + rejoinTime * relobbies
-  return enemyHp / timeToWin
+function getSpecificY(types, atk, fm, cm, totalIncomingDps) {
+  if (!fm || !cm) return 0
+  const CHARGED_MOVE_CHANCE = 0.3
+  const ENERGY_PER_HP = 0.5
+  const FM_DELAY = 1.75
+  const CM_DELAY = 0.5
+  const fmStab = types.includes(fm.type) && fm.name !== 'Hidden Power' ? Math.fround(1.2) : 1
+  const fmNum = 0.5 * processPower(fm) * fmStab * atk
+  const fmDuration = processDuration(fm.duration) + FM_DELAY
+  const cmStab = types.includes(cm.type) ? Math.fround(1.2) : 1
+  const cmNum = 0.5 * processPower(cm) * cmStab * atk
+  const cmDuration = processDuration(cm.duration) + CM_DELAY
+  const epsForDamage = ENERGY_PER_HP * totalIncomingDps
+  let fmsPerCm =
+    (-cm.energy_delta - epsForDamage * cmDuration) / (fm.energy_delta + epsForDamage * fmDuration)
+  if (fmsPerCm < 0) fmsPerCm = 0
+  fmsPerCm = fmsPerCm + 1 / CHARGED_MOVE_CHANCE - 1
+  const cycleDuration = fmsPerCm * fmDuration + cmDuration
+  const typeYs = {
+    Any: { y_num: (fmsPerCm * fmNum + cmNum) / cycleDuration, cm_num: cmNum },
+  }
+  if (fm.type === cm.type) {
+    typeYs[fm.type] = typeYs.Any
+  } else {
+    typeYs[fm.type] = { y_num: (fmsPerCm * fmNum) / cycleDuration, cm_num: 0 }
+    typeYs[cm.type] = { y_num: cmNum / cycleDuration, cm_num: cmNum }
+  }
+  return typeYs
 }
 
-function buildRaidCalculator(fastMoves, chargedMoves) {
-  function calculateRaid(entry, { shadow = false, partySize = 1 } = {}) {
-    const atkBase = (entry.stats.baseAttack + 15) * LEVEL_40_CPM * (shadow ? SHADOW_ATTACK : 1)
-    const defBase = (entry.stats.baseDefense + 15) * LEVEL_40_CPM * (shadow ? SHADOW_DEFENSE : 1)
-    const hpBase = (entry.stats.baseStamina + 15) * LEVEL_40_CPM
-    const fast = [
-      ...(entry.fm ?? []).map((name) => ({ name, elite: false })),
-      ...(entry.elite_fm ?? []).map((name) => ({ name, elite: true })),
-    ]
-    const charged = [
-      ...(entry.cm ?? []).map((name) => ({ name, elite: false })),
-      ...(entry.elite_cm ?? []).map((name) => ({ name, elite: true })),
-    ]
-    let best = null
-    for (const fastSlot of fast) {
-      const fastMove = fastMoves.get(fastSlot.name)
-      if (!fastMove) continue
-      for (const chargedSlot of charged) {
-        const chargedMove = chargedMoves.get(chargedSlot.name)
-        if (!chargedMove) continue
-        const dps = combatDps(entry.types, atkBase, defBase, hpBase, fastMove, chargedMove, partySize)
-        if (!Number.isFinite(dps) || dps <= 0) continue
-        const tdo = combatTdo(dps, defBase, hpBase)
-        const edps = equivalentDps(dps, tdo)
-        if (!best || edps > best.edps) {
-          best = {
-            edps,
-            dps,
-            tdo,
-            moveset: {
-              fast: fastSlot.name,
-              charged: chargedSlot.name,
-              eliteFast: fastSlot.elite && !(entry.fm ?? []).includes(fastSlot.name),
-              eliteCharged: chargedSlot.elite && !(entry.cm ?? []).includes(chargedSlot.name),
-            },
+function getAvgY(allYs) {
+  const avgYs = {}
+  for (const thisY of allYs) {
+    for (const type of Object.keys(thisY)) {
+      if (!(type in avgYs)) avgYs[type] = { y_num: 0, cm_num: 0 }
+      avgYs[type].y_num += thisY[type].y_num
+      avgYs[type].cm_num += thisY[type].cm_num
+    }
+  }
+  for (const type of Object.keys(avgYs)) {
+    avgYs[type].y_num /= allYs.length
+    avgYs[type].cm_num /= allYs.length
+  }
+  return avgYs
+}
+
+function avgYAgainst(enemyY, effectiveness) {
+  const y = { y_num: 0, cm_num: 0 }
+  for (const type of Object.keys(enemyY)) {
+    if (type === 'Any') continue
+    let mult = effectiveness.get(type)
+    if (mult === undefined || Number.isNaN(mult)) mult = 1
+    y.y_num += enemyY[type].y_num * mult
+    y.cm_num += enemyY[type].cm_num * mult
+  }
+  return y
+}
+
+function jenksMatrices(data, nClasses) {
+  const lowerClassLimits = []
+  const varianceCombinations = []
+  let variance = 0
+  for (let i = 0; i < data.length + 1; i++) {
+    const tmp1 = []
+    const tmp2 = []
+    for (let j = 0; j < nClasses + 1; j++) {
+      tmp1.push(0)
+      tmp2.push(0)
+    }
+    lowerClassLimits.push(tmp1)
+    varianceCombinations.push(tmp2)
+  }
+  for (let i = 1; i < nClasses + 1; i++) {
+    lowerClassLimits[1][i] = 1
+    varianceCombinations[1][i] = 0
+    for (let j = 2; j < data.length + 1; j++) varianceCombinations[j][i] = Infinity
+  }
+  for (let l = 2; l < data.length + 1; l++) {
+    let sum = 0
+    let sumSquares = 0
+    let w = 0
+    for (let m = 1; m < l + 1; m++) {
+      const lowerClassLimit = l - m + 1
+      const val = data[lowerClassLimit - 1]
+      w++
+      sum += val
+      sumSquares += val * val
+      variance = sumSquares - (sum * sum) / w
+      const i4 = lowerClassLimit - 1
+      if (i4 !== 0) {
+        for (let j = 2; j < nClasses + 1; j++) {
+          if (varianceCombinations[l][j] >= variance + varianceCombinations[i4][j - 1]) {
+            lowerClassLimits[l][j] = lowerClassLimit
+            varianceCombinations[l][j] = variance + varianceCombinations[i4][j - 1]
           }
         }
       }
     }
-    if (!best) return null
+    lowerClassLimits[l][1] = 1
+    varianceCombinations[l][1] = variance
+  }
+  return { lower_class_limits: lowerClassLimits }
+}
+
+function jenks(dataInput, nClasses) {
+  const data = dataInput.slice().sort((a, b) => a - b)
+  const { lower_class_limits } = jenksMatrices(data, nClasses)
+  let k = data.length - 1
+  const kclass = []
+  let countNum = nClasses
+  kclass[nClasses] = data[data.length - 1]
+  kclass[0] = data[0]
+  while (countNum > 1) {
+    kclass[countNum - 1] = data[lower_class_limits[k][countNum] - 2]
+    k = lower_class_limits[k][countNum] - 1
+    countNum--
+  }
+  return kclass
+}
+
+function jenksWrapper(data, nClasses) {
+  const dataCopy = data.slice()
+  dataCopy.unshift(data[0])
+  dataCopy.push(data[data.length - 1])
+  return jenks(dataCopy, nClasses + 1).reverse().slice(1, nClasses + 1)
+}
+
+function tierForPosition(strPokemon, tierBreaks, tierIdx, tier, bestName) {
+  if (tier <= 0) {
+    if (tierIdx === 0 && bestName === 'Mega Rayquaza' && strPokemon.name === 'Mega Rayquaza') {
+      return 'MRay'
+    }
+    let numS = 1 - tier
+    if (strPokemon.rat > 1.15 * tierBreaks[tierIdx]) {
+      numS += Math.floor((strPokemon.rat - tierBreaks[tierIdx]) / tierBreaks[tierIdx] / 0.15)
+    }
+    if (numS > 5) numS = 5
+    return 'S'.repeat(numS)
+  }
+  return String.fromCharCode(
+    'A'.charCodeAt(0) + tier + (tier >= 5 ? 5 - tier : -1),
+  )
+}
+
+function buildTierBreaks(strPokemons, topCompare) {
+  const bestMon = strPokemons[0].rat
+  let n = strPokemons.findIndex((entry) => entry.rat <= topCompare * 0.5) - 1
+  if (n < 0) n = strPokemons.length
+  if (n > 250) n = 250
+  let tierBreaks = jenksWrapper(strPokemons.map((entry) => entry.rat).slice(0, n), 5)
+  let compareTier = tierBreaks.findIndex((entry) => entry < topCompare)
+  let extraTiers = Math.max(
+    compareTier,
+    Math.floor((bestMon - topCompare) / topCompare / 0.1),
+  )
+  if (strPokemons[0].name === 'Mega Rayquaza') extraTiers += 1
+  if (extraTiers >= 2) {
+    if (compareTier !== -1) {
+      n = strPokemons.findIndex((entry) => entry.rat <= tierBreaks[Math.min(compareTier + 2, 4)])
+    }
+    if (strPokemons[n].rat > topCompare * 0.75) {
+      n = strPokemons.findIndex((entry) => entry.rat <= topCompare * 0.75)
+    }
+    if (n < 0) n = strPokemons.length
+    tierBreaks = jenksWrapper(strPokemons.map((entry) => entry.rat).slice(0, n), 5 + extraTiers)
+    compareTier = tierBreaks.findIndex((entry) => entry < topCompare)
+  }
+
+  let thisTierIdx = 0
+  let thisTier = compareTier >= 2 ? 1 - compareTier : 0
+  for (const strPokemon of strPokemons) {
+    if (strPokemon.rat <= tierBreaks[thisTierIdx]) {
+      thisTierIdx++
+      thisTier++
+    }
+    strPokemon.tier = tierForPosition(
+      strPokemon,
+      tierBreaks,
+      thisTierIdx,
+      thisTier,
+      strPokemons[0].name,
+    )
+  }
+  return { tierBreaks, compareTier, bestMonName: strPokemons[0].name }
+}
+
+function tierForRating(rat, sortedEntries, tierBreaks, compareTier, bestMonName) {
+  let thisTierIdx = 0
+  let thisTier = compareTier >= 2 ? 1 - compareTier : 0
+  const virtualPokemon = { rat, name: null }
+  for (const entry of sortedEntries) {
+    if (entry.rat <= rat) break
+    if (entry.rat <= tierBreaks[thisTierIdx]) {
+      thisTierIdx++
+      thisTier++
+    }
+  }
+  if (rat <= tierBreaks[thisTierIdx]) {
+    thisTierIdx++
+    thisTier++
+  }
+  return tierForPosition(virtualPokemon, tierBreaks, thisTierIdx, thisTier, bestMonName)
+}
+
+function getComparisonMon(strPokemons, type) {
+  if (!Array.isArray(strPokemons) || strPokemons.length === 0) return 0
+  const isMega = (form) => form === 'Mega' || form === 'MegaY' || form === 'MegaZ'
+  const budget = strPokemons.find(
+    (entry) =>
+      entry.class === undefined &&
+      !entry.shadow &&
+      !isMega(entry.form) &&
+      (entry.fm_type === type || entry.cm_type === type || type === 'Any' || !type),
+  )
+  return budget?.rat ?? strPokemons[strPokemons.length - 1].rat
+}
+
+function hiddenPowerTypes(filter) {
+  if (filter === 'None') return []
+  if (filter === 'Raid Boss') return ['Fighting']
+  return POKEMON_TYPES.filter((type) => type !== 'Fairy' && type !== 'Normal')
+}
+
+function getRaidStats(pkmObj, tier = null) {
+  if (!tier) {
+    if (pkmObj.raid_tier) tier = pkmObj.raid_tier
+    else {
+      tier = 3
+      if (pkmObj.class) tier = 5
+      if (pkmObj.form === 'Mega' || pkmObj.form === 'MegaY' || pkmObj.form === 'MegaZ') tier = 4
+      if (pkmObj.class && pkmObj.form === 'Mega') tier = 6
+    }
+  }
+  const cpm = RAID_BOSS_CPM[tier]
+  return {
+    atk: (pkmObj.stats.baseAttack + 15) * Math.fround(cpm),
+    def: (pkmObj.stats.baseDefense + 15) * Math.fround(cpm),
+    hp: RAID_BOSS_HP[tier],
+  }
+}
+
+function getPokemonStats(pkmObj) {
+  return {
+    atk: (pkmObj.stats.baseAttack + 15) * LEVEL_40_CPM,
+    def: (pkmObj.stats.baseDefense + 15) * LEVEL_40_CPM,
+    hp: Math.floor((pkmObj.stats.baseStamina + 15) * LEVEL_40_CPM),
+  }
+}
+
+function getPokemonMoves(pkmObj, hiddenPowerFilter = 'Type-Match', shadowBaseIds = null) {
+  if (!pkmObj.fm && !pkmObj.cm) return []
+  let fast = pkmObj.fm.slice()
+  let eliteFast = pkmObj.elite_fm ? pkmObj.elite_fm.slice() : []
+  let charged = pkmObj.cm.slice()
+  let eliteCharged = pkmObj.elite_cm ? pkmObj.elite_cm.slice() : []
+  if (fast.includes('Hidden Power') || eliteFast.includes('Hidden Power')) {
+    for (const type of hiddenPowerTypes(hiddenPowerFilter)) {
+      if (fast.includes('Hidden Power')) fast.push(`Hidden Power ${type}`)
+      if (eliteFast.includes('Hidden Power')) eliteFast.push(`Hidden Power ${type}`)
+    }
+  }
+  const shadowOnlyCharged = []
+  const pureOnlyCharged = []
+  if (pkmObj.shadow) {
+    pureOnlyCharged.push('Return')
+  } else if (
+    shadowBaseIds?.has(pkmObj.id) &&
+    (pkmObj.form === 'Mega' || pkmObj.form === 'MegaY' || pkmObj.form === 'MegaZ')
+  ) {
+    pureOnlyCharged.push('Return')
+  }
+  if (pkmObj.form === 'S') {
+    if (pkmObj.id === 249) {
+      shadowOnlyCharged.push('Aeroblast Plus')
+      pureOnlyCharged.push('Aeroblast Plus Plus')
+    }
+    if (pkmObj.id === 250) {
+      shadowOnlyCharged.push('Sacred Fire Plus')
+      pureOnlyCharged.push('Sacred Fire Plus Plus')
+    }
+  }
+  if (Array.isArray(pkmObj.temp_cm)) for (const move of pkmObj.temp_cm) eliteCharged.push(move)
+  if (Array.isArray(pkmObj.fm_add)) for (const move of pkmObj.fm_add) eliteFast.push(move)
+  if (Array.isArray(pkmObj.cm_add)) for (const move of pkmObj.cm_add) eliteCharged.push(move)
+  if (Array.isArray(pkmObj.fm_rem)) {
+    fast = fast.filter((move) => !pkmObj.fm_rem.includes(move))
+    eliteFast = eliteFast.filter((move) => !pkmObj.fm_rem.includes(move))
+  }
+  if (Array.isArray(pkmObj.cm_rem)) {
+    charged = charged.filter((move) => !pkmObj.cm_rem.includes(move))
+    eliteCharged = eliteCharged.filter((move) => !pkmObj.cm_rem.includes(move))
+  }
+  return [fast, charged, eliteFast, eliteCharged, pureOnlyCharged, shadowOnlyCharged]
+}
+
+function tierScore(tier) {
+  if (tier === 'MRay') return 100
+  if (/^S+$/.test(tier)) return 90 + tier.length
+  if (tier === 'A') return 80
+  if (tier === 'B') return 70
+  if (tier === 'C') return 60
+  if (tier === 'D') return 50
+  if (tier === 'F') return 40
+  throw new Error(`Unknown DialgaDex tier: ${tier}`)
+}
+
+function movesetPayload(entry) {
+  return {
+    fast: entry.fm,
+    charged: entry.cm,
+    ...(entry.fm_is_elite ? { eliteFast: true } : {}),
+    ...(entry.cm_is_elite ? { eliteCharged: true } : {}),
+  }
+}
+
+function buildRaidTierModel(fastMoves, chargedMoves, jbPkm) {
+  const shadowBaseIds = new Set()
+  for (const entry of jbPkm) {
+    if (entry.shadow && entry.form === activeForms(entry.id)[0]) shadowBaseIds.add(entry.id)
+  }
+  const pokemonMoves = (pkmObj, filter) => getPokemonMoves(pkmObj, filter, shadowBaseIds)
+
+  function getMovesetYs(types, atk, fastMovesNames, chargedMovesNames, totalIncomingDps) {
+    const allYs = []
+    for (const fastName of fastMovesNames) {
+      const fast = fastMoves.get(fastName)
+      if (!fast) continue
+      for (const chargedName of chargedMovesNames) {
+        const charged = chargedMoves.get(chargedName)
+        if (!charged) continue
+        allYs.push(getSpecificY(types, atk, fast, charged, totalIncomingDps))
+      }
+    }
+    return allYs
+  }
+
+  function getRaidBosses(hasType = null, weakToType = null) {
+    const bosses = []
+    for (const pkmObj of jbPkm) {
+      if (!pkmObj.raid_tier || pkmObj.raid_tier < 4) continue
+      if (hasType && !pkmObj.types.includes(hasType)) continue
+      if (weakToType && getEffectivenessMultAgainst(weakToType, pkmObj.types) <= 1.01) continue
+      bosses.push(pkmObj)
+    }
+    return bosses
+  }
+
+  function getTypeAffinity(type, versus = false) {
+    let bosses
+    if (type === 'Any') bosses = getRaidBosses()
+    else if (versus) bosses = getRaidBosses(null, type)
+    else bosses = getRaidBosses(type, null)
+    if (bosses.length === 0) bosses = getRaidBosses()
+
+    const avgEffectiveness = new Map()
+    const avgYs = {}
+    const avgStats = { atk: 0, def: 0, hp: 0 }
+    for (const typeName of POKEMON_TYPES) {
+      avgEffectiveness.set(typeName, 0)
+      avgYs[typeName] = { y_num: 0, cm_num: 0 }
+    }
+    avgYs.Any = { y_num: 0, cm_num: 0 }
+    avgYs.None = { y_num: 0, cm_num: 0 }
+
+    for (const boss of bosses) {
+      const effectiveness = effectivenessAgainstTypes(boss.types)
+      for (const typeName of POKEMON_TYPES) {
+        avgEffectiveness.set(
+          typeName,
+          avgEffectiveness.get(typeName) + effectiveness.get(typeName),
+        )
+      }
+      const stats = getRaidStats(boss)
+      avgStats.atk += stats.atk
+      avgStats.def += stats.def
+      avgStats.hp += stats.hp
+      const moves = pokemonMoves(boss, 'Raid Boss')
+      const winDps = stats.hp / (boss.raid_tier >= 4 ? 300 : 180)
+      const bossYs = getMovesetYs(boss.types, stats.atk, moves[0], moves[1], winDps)
+      const bossAvgY = getAvgY(bossYs)
+      for (const typeName of Object.keys(bossAvgY)) {
+        avgYs[typeName].y_num += bossAvgY[typeName].y_num
+        avgYs[typeName].cm_num += bossAvgY[typeName].cm_num
+      }
+    }
+    for (const typeName of POKEMON_TYPES) {
+      avgEffectiveness.set(typeName, avgEffectiveness.get(typeName) / bosses.length)
+    }
+    for (const typeName of Object.keys(avgYs)) {
+      avgYs[typeName].y_num /= bosses.length
+      avgYs[typeName].cm_num /= bosses.length
+    }
+    avgStats.atk /= bosses.length
+    avgStats.def /= bosses.length
+    avgStats.hp /= bosses.length
+    return { weakness: avgEffectiveness, enemy_ys: [avgYs], stats: avgStats }
+  }
+
+  function getEdps(dps, tdo, pkmObj, enemyParams) {
+    const RESPAWN_TIME = 1
+    const REJOIN_TIME = 10
+    const RAID_PARTY_SIZE = 6
+    const hp =
+      enemyParams && enemyParams.stats && enemyParams.stats.hp
+        ? enemyParams.stats.hp
+        : 1_000_000_000
+    const tof = tdo / dps
+    const lives = hp / tdo
+    const deaths = lives - 0.5
+    const relobbies = deaths / RAID_PARTY_SIZE - 0.5
+    const ttw =
+      lives * tof + (deaths - relobbies) * RESPAWN_TIME + REJOIN_TIME * relobbies
+    return hp / ttw
+  }
+
+  function bestForType(candidate, type, enemyParams) {
+    const pkmObj = candidate.pkm
+    const shadow = candidate.shadow
+    const stats = getPokemonStats(pkmObj)
+    const atk = shadow ? stats.atk * Math.fround(1.2) : stats.atk
+    const def = shadow ? stats.def * Math.fround(0.8333333) : stats.def
+    const hp = stats.hp
+    const moves = pokemonMoves(pkmObj, 'All')
+    if (moves.length !== 6) return { solo: null, party2: null }
+    const [fast, charged, eliteFast, eliteChargedBase, pureOnlyCharged, shadowOnlyCharged] = moves
+    let eliteCharged = eliteChargedBase.slice()
+    if (shadow) eliteCharged = eliteCharged.concat(shadowOnlyCharged)
+    else eliteCharged = eliteCharged.concat(pureOnlyCharged)
+    const allFast = fast.concat(eliteFast)
+    const allCharged = charged.concat(eliteCharged)
+    const enemyDef = enemyParams.stats.def
+    const enemyEffectiveness = enemyParams.weakness
+    const effectiveness = effectivenessAgainstTypes(pkmObj.types)
+    const enemyMovesetYs = enemyParams.enemy_ys
+
+    const best = { solo: null, party2: null }
+    for (const fastName of allFast) {
+      const fastObj = fastMoves.get(fastName)
+      if (!fastObj) continue
+      const fastMult = enemyEffectiveness.get(fastObj.type)
+      for (const chargedName of allCharged) {
+        const chargedObj = chargedMoves.get(chargedName)
+        if (!chargedObj) continue
+        if (!(fastObj.type === type || chargedObj.type === type)) continue
+        const chargedMult = enemyEffectiveness.get(chargedObj.type)
+        const rating = {
+          solo: { rat: 0, dps: 0, tdo: 0 },
+          party2: { rat: 0, dps: 0, tdo: 0 },
+        }
+        for (const enemyYRaw of enemyMovesetYs) {
+          const enemyY = avgYAgainst(enemyYRaw, effectiveness)
+          for (const partySize of [1, 2]) {
+            const dps = getDps(
+              pkmObj.types,
+              atk,
+              def,
+              hp,
+              fastObj,
+              chargedObj,
+              fastMult,
+              chargedMult,
+              enemyDef,
+              enemyY,
+              partySize,
+            )
+            const tdo = getTdo(dps, hp, def, enemyY)
+            const rat = getEdps(dps, tdo, pkmObj, enemyParams)
+            const target = partySize === 1 ? rating.solo : rating.party2
+            target.rat += rat
+            target.dps += dps
+            target.tdo += tdo
+          }
+        }
+        const move = {
+          fm: fastName,
+          cm: chargedName,
+          fm_is_elite: eliteFast.includes(fastName),
+          cm_is_elite: eliteCharged.includes(chargedName),
+          fm_type: fastObj.type,
+          cm_type: chargedObj.type,
+        }
+        for (const partyKey of ['solo', 'party2']) {
+          const target = rating[partyKey]
+          const avg = {
+            rat: target.rat / enemyMovesetYs.length,
+            dps: target.dps / enemyMovesetYs.length,
+            tdo: target.tdo / enemyMovesetYs.length,
+            ...move,
+          }
+          if (!best[partyKey] || avg.rat > best[partyKey].rat) best[partyKey] = avg
+        }
+      }
+    }
+    return best
+  }
+
+  function buildCandidates() {
+    const maxId = Math.max(...jbPkm.map((entry) => entry.id))
+    const candidates = []
+    for (let id = 1; id <= maxId; id++) {
+      const forms = activeForms(id)
+      const base = jbPkm.find((entry) => entry.id === id && entry.form === forms[0])
+      if (!base || !base.released) continue
+      candidates.push({ pkm: base, shadow: false })
+      if (base.shadow) candidates.push({ pkm: base, shadow: true })
+      for (let index = 1; index < forms.length; index++) {
+        const form = jbPkm.find((entry) => entry.id === id && entry.form === forms[index])
+        if (!form || !form.released) continue
+        candidates.push({ pkm: form, shadow: false })
+        if (form.shadow) candidates.push({ pkm: form, shadow: true })
+      }
+    }
+    return candidates
+  }
+
+  function pickBestType(typeEntries) {
+    if (!typeEntries || typeEntries.length === 0) return null
+    let bestScore = -Infinity
+    for (const entry of typeEntries) {
+      bestScore = Math.max(bestScore, tierScore(entry.tier))
+    }
+    const top = typeEntries
+      .filter((entry) => tierScore(entry.tier) === bestScore)
+      .sort(
+        (a, b) =>
+          b.rat - a.rat || POKEMON_TYPES.indexOf(a.type) - POKEMON_TYPES.indexOf(b.type),
+      )
+    const winner = top[0]
+    const types = [...new Set(top.map((entry) => entry.type))].slice(0, 2)
+    return { tier: winner.tier, types, moveset: movesetPayload(winner) }
+  }
+
+  function rankRaidTiers(announcedCandidates) {
+    const candidates = buildCandidates()
+    log(`Raid tiers: ${candidates.length} released candidates, ${announcedCandidates.length} announced`)
+    const releasedByParty = new Map()
+    const announcedByParty = new Map()
+    const partyKeys = ['solo', 'party2']
+
+    for (const [searchIndex, type] of POKEMON_TYPES.entries()) {
+      const enemyParams = getTypeAffinity(type, true)
+      const entriesByParty = { solo: [], party2: [] }
+
+      for (const candidate of candidates) {
+        const result = bestForType(candidate, type, enemyParams)
+        for (const partyKey of partyKeys) {
+          const best = result[partyKey]
+          if (!best || !(best.rat > 0)) continue
+          entriesByParty[partyKey].push({
+            id: candidate.pkm.id,
+            name: candidate.pkm.name,
+            form: candidate.pkm.form,
+            shadow: candidate.shadow,
+            class: candidate.pkm.class,
+            rat: best.rat,
+            dps: best.dps,
+            tdo: best.tdo,
+            fm: best.fm,
+            cm: best.cm,
+            fm_is_elite: best.fm_is_elite,
+            cm_is_elite: best.cm_is_elite,
+            fm_type: best.fm_type,
+            cm_type: best.cm_type,
+          })
+        }
+      }
+
+      const breakInfoByParty = {}
+      for (const partyKey of partyKeys) {
+        const entries = entriesByParty[partyKey]
+        entries.sort((a, b) => (a.rat > b.rat ? 1 : a.rat < b.rat ? -1 : 0))
+        entries.reverse()
+        if (entries.length === 0) {
+          breakInfoByParty[partyKey] = { hasPool: false }
+          continue
+        }
+        const topCompare = getComparisonMon(entries, type)
+        const breaks = buildTierBreaks(entries, topCompare)
+        breakInfoByParty[partyKey] = {
+          hasPool: true,
+          sortedEntries: entries,
+          tierBreaks: breaks.tierBreaks,
+          compareTier: breaks.compareTier,
+          bestMonName: breaks.bestMonName,
+        }
+        for (const entry of entries) {
+          const key = `${entry.id}|${entry.form}|${entry.shadow ? 'shadow' : 'normal'}`
+          if (!releasedByParty.has(key)) releasedByParty.set(key, { solo: [], party2: [] })
+          releasedByParty.get(key)[partyKey].push({
+            type,
+            tier: entry.tier,
+            rat: entry.rat,
+            fm: entry.fm,
+            cm: entry.cm,
+            fm_is_elite: entry.fm_is_elite,
+            cm_is_elite: entry.cm_is_elite,
+          })
+        }
+      }
+
+      for (const candidate of announcedCandidates) {
+        const result = bestForType(candidate, type, enemyParams)
+        for (const partyKey of partyKeys) {
+          const best = result[partyKey]
+          const info = breakInfoByParty[partyKey]
+          if (!best || !(best.rat > 0) || !info.hasPool) continue
+          const tier = tierForRating(
+            best.rat,
+            info.sortedEntries,
+            info.tierBreaks,
+            info.compareTier,
+            info.bestMonName,
+          )
+          const key = `${candidate.pkm.id}|${candidate.pkm.form}`
+          if (!announcedByParty.has(key)) announcedByParty.set(key, { solo: [], party2: [] })
+          announcedByParty.get(key)[partyKey].push({
+            type,
+            tier,
+            rat: best.rat,
+            fm: best.fm,
+            cm: best.cm,
+            fm_is_elite: best.fm_is_elite,
+            cm_is_elite: best.cm_is_elite,
+          })
+        }
+      }
+      if ((searchIndex + 1) % 6 === 0) {
+        log(`Raid tiers: ${searchIndex + 1}/${POKEMON_TYPES.length} types`)
+      }
+    }
+
+    const summarize = (sourceMap) => {
+      const result = new Map()
+      for (const [key, byParty] of sourceMap) {
+        const solo = pickBestType(byParty.solo)
+        const party2 = pickBestType(byParty.party2)
+        if (solo || party2) result.set(key, { solo, party2 })
+      }
+      return result
+    }
     return {
-      edps: round(best.edps, 2),
-      dps: round(best.dps, 2),
-      tdo: round(best.tdo, 1),
-      moveset: best.moveset,
+      released: summarize(releasedByParty),
+      announced: summarize(announcedByParty),
     }
   }
 
-  function calculateRaidVariants(entry, { shadow = false } = {}) {
-    return {
-      solo: calculateRaid(entry, { shadow, partySize: 1 }),
-      party2: calculateRaid(entry, { shadow, partySize: 2 }),
-    }
-  }
-
-  return { calculateRaid, calculateRaidVariants }
+  return { rankRaidTiers }
 }
 
 function parseCells(rowHtml) {
@@ -605,9 +1249,17 @@ async function main() {
   log(`Cards: ${cards.length}, unmatched PvPoke species: ${unmatchedPvp.length}`)
   if (unmatchedPvp.length) log('Unmatched PvPoke species:', unmatchedPvp.join(', '))
 
+  const hiddenPowerMove = dialgaFm.find((move) => move.name === 'Hidden Power')
+  if (hiddenPowerMove) hiddenPowerMove.type = 'None'
   const fastMoveMap = moveMap(dialgaFm)
   const chargedMoveMap = moveMap(dialgaCm)
-  const { calculateRaidVariants } = buildRaidCalculator(fastMoveMap, chargedMoveMap)
+  const jbPkm = dialgaPkm.filter((entry) => activeForms(entry.id).includes(entry.form))
+  for (const entry of announcedMegas) {
+    if (!jbPkm.some((existing) => existing.id === entry.id && existing.form === entry.form)) {
+      jbPkm.push(entry)
+    }
+  }
+  const { rankRaidTiers } = buildRaidTierModel(fastMoveMap, chargedMoveMap, jbPkm)
 
   function matchCardForSlug(slug) {
     const target = slugTarget(slug)
@@ -668,7 +1320,8 @@ async function main() {
       released: Boolean(entry.released),
       announced: Boolean(announced || !entry.released),
       raid: null,
-      _raidVariants: calculateRaidVariants(entry),
+      _dialgaId: entry.id,
+      _dialgaForm: entry.form,
     }
     if (!megaByDex.has(entry.id)) megaByDex.set(entry.id, [])
     megaByDex.get(entry.id).push(item)
@@ -679,56 +1332,33 @@ async function main() {
     list.sort((a, b) => Number(a.announced) - Number(b.announced) || a.name.localeCompare(b.name))
   }
 
-  // Raid ranking pool: cards, shadows, released and announced megas.
-  const raidVariantsByRef = new Map()
-  for (const card of cards) {
-    const baseVariants = calculateRaidVariants(card.dialga)
-    if (baseVariants.solo) raidVariantsByRef.set(`card:${card.pvpId}`, baseVariants)
-    if (card.dialga.shadow) {
-      const shadowVariants = calculateRaidVariants(card.dialga, { shadow: true })
-      if (shadowVariants.solo) raidVariantsByRef.set(`shadow:${card.pvpId}`, shadowVariants)
+  // Raid tiers per attack type and party size, ported from DialgaDex.
+  const announcedCandidates = []
+  for (const list of megaByDex.values()) {
+    for (const mega of list) {
+      if (!mega.announced) continue
+      const entry = jbPkm.find(
+        (candidate) =>
+          candidate.id === mega._dialgaId && candidate.form === mega._dialgaForm,
+      )
+      if (entry) announcedCandidates.push({ pkm: entry, shadow: false })
     }
   }
-  for (const [dex, list] of megaByDex) {
-    list.forEach((mega, index) => {
-      if (mega._raidVariants?.solo) raidVariantsByRef.set(`mega:${dex}:${index}`, mega._raidVariants)
-    })
+  const raidRanking = rankRaidTiers(announcedCandidates)
+  function finalizeRaid(source, key) {
+    const result = source.get(key)
+    if (!result?.solo || !result.party2) return null
+    return { ...result.solo, party2: result.party2 }
   }
-  function rankVariant(key) {
-    const entries = []
-    for (const [ref, variants] of raidVariantsByRef) {
-      if (variants[key]) entries.push({ ref, value: variants[key].edps })
+  for (const list of megaByDex.values()) {
+    for (const mega of list) {
+      const key = `${mega._dialgaId}|${mega._dialgaForm}`
+      mega.raid = mega.announced
+        ? finalizeRaid(raidRanking.announced, key)
+        : finalizeRaid(raidRanking.released, `${key}|normal`)
+      delete mega._dialgaId
+      delete mega._dialgaForm
     }
-    entries.sort((a, b) => b.value - a.value)
-    return {
-      ranks: new Map(entries.map((item, index) => [item.ref, index + 1])),
-      total: entries.length,
-    }
-  }
-  const soloRanks = rankVariant('solo')
-  const party2Ranks = rankVariant('party2')
-  function finalizeRaid(ref) {
-    const variants = raidVariantsByRef.get(ref)
-    if (!variants?.solo) return null
-    const result = {
-      ...variants.solo,
-      rank: soloRanks.ranks.get(ref),
-      total: soloRanks.total,
-    }
-    if (variants.party2) {
-      result.party2 = {
-        ...variants.party2,
-        rank: party2Ranks.ranks.get(ref),
-        total: party2Ranks.total,
-      }
-    }
-    return result
-  }
-  for (const [dex, list] of megaByDex) {
-    list.forEach((mega, index) => {
-      mega.raid = finalizeRaid(`mega:${dex}:${index}`)
-      delete mega._raidVariants
-    })
   }
 
   // PvP payload helper.
@@ -769,9 +1399,12 @@ async function main() {
 
   const outputCards = cards.map((card) => {
     const key = card.pvpId
-    const raid = finalizeRaid(`card:${card.pvpId}`)
+    const raidKey = `${card.dialga.id}|${card.dialga.form}`
+    const raid = finalizeRaid(raidRanking.released, `${raidKey}|normal`)
     const shadowPvpId = shadowByBase.get(card.pvpId) ?? null
-    const shadowRaid = card.dialga.shadow ? finalizeRaid(`shadow:${card.pvpId}`) : null
+    const shadowRaid = card.dialga.shadow
+      ? finalizeRaid(raidRanking.released, `${raidKey}|shadow`)
+      : null
     const megas = card.dialga.form === 'Normal' ? (megaByDex.get(card.dialga.id) ?? []) : []
     const max = maxByCardKey.get(`${card.dialga.id}:${card.dialga.form}`) ?? null
     return {

@@ -14,12 +14,13 @@ test('dataset has cards, three leagues and unique keys', () => {
   assert.equal(byKey.size, data.cards.length)
 })
 
-test('Charizard has raid rank, PvP history, megas and Max availability', () => {
+test('Charizard has raid tiers, PvP history, megas and Max availability', () => {
   const card = byKey.get('charizard')
   assert.ok(card)
-  assert.ok(card.raid.rank > 0)
+  assert.ok(card.raid.tier)
+  assert.ok(card.raid.types.length > 0)
   assert.ok(card.raid.moveset.fast)
-  assert.ok(card.raid.party2.rank > 0)
+  assert.ok(card.raid.party2.tier)
   assert.ok(card.raid.party2.moveset.fast)
   assert.ok(card.pvp.great.rank > 0)
   assert.ok(card.pvp.great.bestRank <= card.pvp.great.rank)
@@ -37,14 +38,28 @@ test('Pokémon without damaging moves have no raid rating', () => {
   assert.equal(byKey.get('smeargle').raid, null)
 })
 
-test('announced megas are marked and projected in raid rank', () => {
+test('announced megas are marked and projected in raid tiers', () => {
   const meganium = byKey.get('meganium')
   assert.ok(meganium)
   const mega = meganium.mega.find((item) => item.name === 'Mega Meganium')
   assert.ok(mega)
   assert.equal(mega.announced, true)
   assert.equal(mega.released, false)
-  assert.ok(mega.raid.rank > 0)
+  assert.ok(mega.raid.tier)
+  assert.ok(mega.raid.types.length > 0)
+})
+
+test('raid tiers follow DialgaDex type-affinity ranking', () => {
+  const tangrowth = byKey.get('tangrowth')
+  assert.ok(tangrowth)
+  assert.equal(tangrowth.raid.tier, 'B')
+  assert.deepEqual(tangrowth.raid.types, ['Grass'])
+  assert.equal(tangrowth.raid.moveset.fast, 'Vine Whip')
+  assert.equal(tangrowth.raid.moveset.charged, 'Power Whip')
+  assert.match(tangrowth.shadow.raid.tier, /^S+$/)
+  assert.deepEqual(tangrowth.shadow.raid.types, ['Grass'])
+  assert.equal(tangrowth.shadow.raid.moveset.fast, 'Vine Whip')
+  assert.equal(tangrowth.shadow.raid.moveset.charged, 'Power Whip')
 })
 
 test('shadow and regional forms carry separate PvP rankings and other form links', () => {
@@ -56,7 +71,7 @@ test('shadow and regional forms carry separate PvP rankings and other form links
   assert.ok(alolan.otherForms.some((form) => form.key === 'raichu'))
 
   const charizard = byKey.get('charizard')
-  assert.ok(charizard.shadow?.raid?.rank > 0)
+  assert.ok(charizard.shadow?.raid?.tier)
   assert.ok(charizard.shadow?.pvp?.great?.rank > 0)
 })
 

@@ -43,9 +43,24 @@ const PVP_LABELS: Record<GradeLetter, string> = {
   D: 'Off-meta',
 }
 
-export function raidVerdict(rank: number, total: number): Verdict {
-  const grade = gradeForRank(rank, total)
-  return { ...grade, label: RAID_LABELS[grade.letter] }
+const RAID_TIER_LETTERS: Record<string, GradeLetter> = {
+  A: 'A',
+  B: 'B',
+  C: 'C',
+  D: 'D',
+  F: 'D',
+}
+
+export function raidTierVerdict(tier: string): Verdict {
+  const normalized = tier.toUpperCase()
+  const letter =
+    /^S+$/.test(normalized) || normalized === 'S+' || normalized === 'MRAY'
+      ? 'S'
+      : RAID_TIER_LETTERS[normalized]
+  if (!letter) throw new Error(`Unknown raid tier: ${tier}`)
+  const tone: Grade['tone'] =
+    letter === 'S' ? 's' : letter === 'A' ? 'a' : letter === 'B' ? 'b' : letter === 'C' ? 'c' : 'd'
+  return { letter, tone, label: RAID_LABELS[letter] }
 }
 
 export function pvpVerdict(rank: number, total: number): Verdict {

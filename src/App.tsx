@@ -1,10 +1,18 @@
-import { useEffect, useMemo, useRef, useState, type CSSProperties, type ReactNode } from 'react'
+import {
+  useEffect,
+  useMemo,
+  useRef,
+  useState,
+  type CSSProperties,
+  type PointerEvent as ReactPointerEvent,
+  type ReactNode,
+} from 'react'
 import type { Card, League, Moveset, Pokedex, Pvp, Raid, RaidBase } from './types'
 import {
   bestPvpLeague,
   isViable,
   maxAttackVerdict,
-  raidVerdict,
+  raidTierVerdict,
   type Grade,
   type Verdict,
 } from './grades'
@@ -63,6 +71,19 @@ function formatMonth(month: string): string {
   })
 }
 
+const TREND_GRADES = ['S', 'A', 'B', 'C', 'D'] as const
+const TREND_GRADE_Y: Record<string, number> = { S: 8, A: 18, B: 28, C: 38, D: 48 }
+const TREND_GRADE_ORDER: Record<string, number> = { S: 0, A: 1, B: 2, C: 3, D: 4 }
+const TREND_WIDTH = 320
+const TREND_HEIGHT = 64
+const TREND_LEFT = 16
+const TREND_RIGHT = 312
+
+function gradeFromLetter(letter: string): Grade {
+  const tone = letter === 'S' ? 's' : letter === 'A' ? 'a' : letter === 'B' ? 'b' : letter === 'C' ? 'c' : 'd'
+  return { letter: letter as Grade['letter'], tone }
+}
+
 function TrendDetails({
   pvp,
   months,
@@ -74,48 +95,155 @@ function TrendDetails({
   leagues: League[]
   title: string
 }) {
+  const [selectedIndex, setSelectedIndex] = useState(() => Math.max(months.length - 1, 0))
   if (!pvp || months.length === 0) return null
-  const rows = LEAGUE_KEYS.map((key) => ({
-    key,
-    label: leagueLabel(key, leagues),
-    trend: pvp[key]?.trend ?? '',
-  })).filter((row) => row.trend.replaceAll('-', '').length > 0)
+  const rows = LEAGUE_KEYS
+    .map((key) => ({
+      key,
+      label: leagueLabel(key, leagues),
+      short: key.charAt(0).toUpperCase() + key.slice(1),
+      trend: pvp[key]?.trend ?? '',
+    }))
+    .filter((row) => /[SABCD]/.test(row.trend))
   if (rows.length === 0) return null
+
+  const activeIndex = Math.min(Math.max(selectedIndex, 0), months.length - 1)
+  const monthX = (index: number) =>
+    TREND_LEFT + (index / Math.max(months.length - 1, 1)) * (TREND_RIGHT - TREND_LEFT)
+  const yearTicks = months
+    .map((month, index) => ({ month, index }))
+    .filter(({ month }) => month.endsWith('-01'))
+
+  const pathForTrend = (trend: string): string => {
+    const parts: string[] = []
+    let prevY: number | null = null
+    for (let index = 0; index < months.length; index++) {
+      const y = TREND_GRADE_Y[trend.charAt(index)]
+      if (y === undefined) {
+        prevY = null
+        continue
+      }
+      const x = monthX(index).toFixed(1)
+      if (prevY === null) parts.push(`M ${x} ${y}`)
+      else parts.push(`L ${x} ${prevY}`, `L ${x} ${y}`)
+      prevY = y
+    }
+    return parts.join(' ')
+  }
+
+  const pickMonth = (event: ReactPointerEvent<SVGSVGElement>) => {
+    const rect = event.currentTarget.getBoundingClientRect()
+    if (rect.width === 0) return
+    const x = ((event.clientX - rect.left) / rect.width) * TREND_WIDTH
+    const ratio = Math.min(1, Math.max(0, (x - TREND_LEFT) / (TREND_RIGHT - TREND_LEFT)))
+    setSelectedIndex(Math.round(ratio * (months.length - 1)))
+  }
+
+  const bestFor = (trend: string): { letter: string; index: number } | null => {
+    let best: { letter: string; index: number } | null = null
+    for (let index = 0; index < trend.length; index++) {
+      const letter = trend.charAt(index)
+      if (TREND_GRADE_ORDER[letter] === undefined) continue
+      if (!best || TREND_GRADE_ORDER[letter] < TREND_GRADE_ORDER[best.letter]) {
+        best = { letter, index }
+      }
+    }
+    return best
+  }
+
   return (
     <details className="trend-details">
       <summary>{title}</summary>
       <div className="trend-body">
-        {rows.map((row) => (
-          <div className="trend-row" key={row.key}>
-            <span className="trend-label">{row.label}</span>
-            <div
-              className="trend-track"
-              role="img"
-              aria-label={`${row.label} grade history from ${formatMonth(months[0])} to ${formatMonth(months[months.length - 1])}`}
-            >
-              {months.map((month, index) => {
-                const grade = row.trend[index] ?? '-'
-                if (grade === '-') {
-                  return <span key={month} className="trend-cell trend-empty" aria-hidden="true" />
-                }
-                return (
-                  <span
-                    key={month}
-                    className={`trend-cell trend-${grade.toLowerCase()}`}
-                    title={`${formatMonth(month)}: grade ${grade}`}
-                    aria-hidden="true"
-                  />
-                )
-              })}
+        {rows.map((row, rowIndex) => {
+          const best = bestFor(row.trend)
+          const currentLetter = row.trend.charAt(months.length - 1)
+          const current = TREND_GRADE_ORDER[currentLetter] !== undefined ? gradeFromLetter(currentLetter) : null
+          const ariaLabel = `${row.label}: ${current ? `now ${current.letter}` : 'not ranked now'}${
+            best ? `, best ${best.letter} in ${formatMonth(months[best.index])}` : ''
+          }`
+          return (
+            <div className="trend-row" key={row.key}>
+              <div className="trend-head">
+                <span className="trend-label">{row.label}</span>
+                {current ? (
+                  <GradeBadge grade={current} size="small" />
+                ) : (
+                  <span className="trend-unranked">not ranked now</span>
+                )}
+              </div>
+              <svg
+                className="trend-chart"
+                viewBox={`0 0 ${TREND_WIDTH} ${TREND_HEIGHT}`}
+                role="img"
+                aria-label={ariaLabel}
+                onPointerDown={pickMonth}
+                onPointerMove={(event) => {
+                  if (event.pointerType === 'mouse') pickMonth(event)
+                }}
+              >
+                {TREND_GRADES.map((letter) => (
+                  <g key={letter}>
+                    <line
+                      className="trend-grid"
+                      x1={TREND_LEFT}
+                      x2={TREND_RIGHT}
+                      y1={TREND_GRADE_Y[letter]}
+                      y2={TREND_GRADE_Y[letter]}
+                    />
+                    <text className="trend-grade-label" x={0} y={TREND_GRADE_Y[letter] + 3}>
+                      {letter}
+                    </text>
+                  </g>
+                ))}
+                {rowIndex === rows.length - 1
+                  ? yearTicks.map(({ month, index }) => (
+                      <g key={month}>
+                        <line
+                          className="trend-tick"
+                          x1={monthX(index)}
+                          x2={monthX(index)}
+                          y1={TREND_GRADE_Y.D}
+                          y2={TREND_GRADE_Y.D + 3}
+                        />
+                        <text
+                          className="trend-year-label"
+                          x={monthX(index)}
+                          y={TREND_HEIGHT - 2}
+                          textAnchor="middle"
+                        >
+                          {month.slice(0, 4)}
+                        </text>
+                      </g>
+                    ))
+                  : null}
+                <path className="trend-line" d={pathForTrend(row.trend)} />
+                <line
+                  className="trend-cursor"
+                  x1={monthX(activeIndex)}
+                  x2={monthX(activeIndex)}
+                  y1={TREND_GRADE_Y.S - 4}
+                  y2={TREND_GRADE_Y.D + 4}
+                />
+              </svg>
             </div>
-          </div>
-        ))}
+          )
+        })}
         <div className="trend-axis" aria-hidden="true">
           <span>{formatMonth(months[0])}</span>
           <span>{formatMonth(months[months.length - 1])}</span>
         </div>
+        <p className="trend-readout" aria-live="polite">
+          <strong>{formatMonth(months[activeIndex])}:</strong>{' '}
+          {rows
+            .map((row) => {
+              const letter = row.trend.charAt(activeIndex)
+              return `${row.short} ${TREND_GRADE_ORDER[letter] !== undefined ? letter : 'not ranked'}`
+            })
+            .join(' / ')}
+        </p>
         <p className="trend-note">
-          Monthly PvPoke grade, S best and D weakest. Pale cells were not ranked.
+          PvPoke monthly grade, S best and D weakest. Gaps are months without a ranking. Tap or hover a chart to read a month.
         </p>
       </div>
     </details>
@@ -204,13 +332,31 @@ function MovesetLine({ moveset }: { moveset: Moveset }) {
   )
 }
 
-function BoardRow({ label, children }: { label: string; children: ReactNode }) {
+function BoardSection({ title, children }: { title: string; children: ReactNode }) {
   return (
-    <div className="verdict-row">
-      <span className="row-label">{label}</span>
-      <div className="row-content">{children}</div>
+    <section className="board-section">
+      <h2 className="section-title">{title}</h2>
+      {children}
+    </section>
+  )
+}
+
+function VariantRow({ variant, children }: { variant: string; children: ReactNode }) {
+  return (
+    <div className="variant-row">
+      <span className="variant-label">{variant}</span>
+      <div className="variant-content">{children}</div>
     </div>
   )
+}
+
+function shortFormName(name: string, baseName: string): string {
+  for (const prefix of ['Mega', 'Primal']) {
+    const full = `${prefix} ${baseName}`
+    if (name === full) return prefix
+    if (name.startsWith(`${full} `)) return `${prefix} ${name.slice(full.length + 1)}`
+  }
+  return name
 }
 
 function BoardCombo({ verdict, children }: { verdict: Verdict; children?: ReactNode }) {
@@ -222,12 +368,18 @@ function BoardCombo({ verdict, children }: { verdict: Verdict; children?: ReactN
   )
 }
 
-function GradeSlot({ label, verdict }: { label: string; verdict: Verdict | null }) {
+function GradeSlot({
+  label,
+  verdict,
+  title,
+}: {
+  label: string
+  verdict: Verdict | null
+  title?: string
+}) {
+  const description = verdict ? `${title ?? label}: ${verdict.label}` : `${title ?? label}: not ranked`
   return (
-    <span
-      className="grade-slot"
-      title={verdict ? `${label}: ${verdict.label}` : `${label}: not ranked`}
-    >
+    <span className="grade-slot" title={description}>
       {verdict ? (
         <GradeBadge grade={verdict} size="small" />
       ) : (
@@ -240,19 +392,30 @@ function GradeSlot({ label, verdict }: { label: string; verdict: Verdict | null 
   )
 }
 
+function RaidDetail({ raid }: { raid: RaidBase }) {
+  return (
+    <span className="row-detail">
+      for {raid.types.join('/')}: <MovesetLine moveset={raid.moveset} />
+    </span>
+  )
+}
+
 function ListGrades({ card, partyPower }: { card: Card; partyPower: boolean }) {
   const raid = activeRaid(card.raid, partyPower)
-  const raidV = raid ? raidVerdict(raid.rank, raid.total) : null
+  const raidV = raid ? raidTierVerdict(raid.tier) : null
   const bestPvp = bestPvpLeague(card.pvp)
+  const shadowPvp = bestPvpLeague(card.shadow?.pvp ?? null)
+  const shadowViable = shadowPvp && isViable(shadowPvp.verdict) ? shadowPvp.verdict : null
   const topMax = [...(card.max?.attack ?? [])].sort(
     (a, b) => a.rank - b.rank || a.type.localeCompare(b.type),
   )[0]
   const maxV = topMax ? maxAttackVerdict(topMax.rank, topMax.tier) : null
   return (
     <span className="grades">
-      <GradeSlot label="Raid" verdict={raidV} />
-      <GradeSlot label="PvP" verdict={bestPvp?.verdict ?? null} />
-      <GradeSlot label="Max" verdict={maxV} />
+      <GradeSlot label="RAID" verdict={raidV} title="Normal raid" />
+      <GradeSlot label="PvP" verdict={bestPvp?.verdict ?? null} title="Normal PvP" />
+      {shadowViable ? <GradeSlot label="Sh" verdict={shadowViable} title="Shadow PvP" /> : null}
+      <GradeSlot label="DMAX" verdict={maxV} title="DMAX" />
     </span>
   )
 }
@@ -282,23 +445,35 @@ function Detail({
   setTheme: (value: Theme) => void
 }) {
   const cardRaid = activeRaid(card.raid, partyPower)
-  const raid = cardRaid ? raidVerdict(cardRaid.rank, cardRaid.total) : null
+  const raid = cardRaid ? raidTierVerdict(cardRaid.tier) : null
 
   const bestPvp = bestPvpLeague(card.pvp)
-
   const shadowRaid = activeRaid(card.shadow?.raid ?? null, partyPower)
-  const shadowRaidVerdict = shadowRaid ? raidVerdict(shadowRaid.rank, shadowRaid.total) : null
+  const shadowRaidVerdict = shadowRaid ? raidTierVerdict(shadowRaid.tier) : null
   const shadowPvpBest = bestPvpLeague(card.shadow?.pvp ?? null)
-  const shadowRaidViable = Boolean(shadowRaidVerdict && isViable(shadowRaidVerdict))
-  const shadowPvpViable = Boolean(shadowPvpBest && isViable(shadowPvpBest.verdict))
-  const showShadowRow = Boolean(card.shadow?.available && (shadowRaidViable || shadowPvpViable))
 
-  const viableMegas = card.mega
-    .map((mega) => {
-      const raidData = activeRaid(mega.raid, partyPower)
-      return { mega, verdict: raidData ? raidVerdict(raidData.rank, raidData.total) : null }
-    })
-    .filter((item) => item.verdict && isViable(item.verdict))
+  const pvpRows: Array<{
+    label: string
+    pvp: Pvp
+    best: NonNullable<ReturnType<typeof bestPvpLeague>>
+  }> = []
+  if (bestPvp && card.pvp) pvpRows.push({ label: 'Normal', pvp: card.pvp, best: bestPvp })
+  if (shadowPvpBest && card.shadow?.pvp) {
+    pvpRows.push({ label: 'Shadow', pvp: card.shadow.pvp, best: shadowPvpBest })
+  }
+
+  const megaRows = card.mega.flatMap((mega) => {
+    const raidData = activeRaid(mega.raid, partyPower)
+    if (!raidData) return []
+    const verdict = raidTierVerdict(raidData.tier)
+    return [
+      {
+        mega,
+        raidData,
+        verdict: mega.announced ? { ...verdict, label: `Projected: ${verdict.label}` } : verdict,
+      },
+    ]
+  })
 
   const maxAttack = [...(card.max?.attack ?? [])].sort(
     (a, b) => a.rank - b.rank || a.type.localeCompare(b.type),
@@ -335,96 +510,80 @@ function Detail({
       </header>
 
       <section className="verdict-board" aria-label="Verdicts">
-        <BoardRow label="Raids">
+        <BoardSection title="RAID">
           {raid && cardRaid ? (
-            <BoardCombo verdict={raid}>
-              <span className="row-detail">
-                <MovesetLine moveset={cardRaid.moveset} />
-              </span>
-            </BoardCombo>
-          ) : (
-            <p className="row-muted">No raid rating</p>
-          )}
-        </BoardRow>
-
-        <BoardRow label="PvP">
-          {bestPvp ? (
-            <BoardCombo verdict={bestPvp.verdict}>
-              <span className="row-detail">Best in {leagueLabel(bestPvp.league, data.leagues)}</span>
-            </BoardCombo>
-          ) : (
-            <p className="row-muted">Not ranked in PvP</p>
-          )}
-          <TrendDetails
-            pvp={card.pvp}
-            months={data.historyMonths}
-            leagues={data.leagues}
-            title="PvP grade over time"
-          />
-        </BoardRow>
-
-        {showShadowRow ? (
-          <BoardRow label="Shadow">
-            {shadowRaidViable && shadowRaidVerdict ? (
+            <VariantRow variant="Normal">
+              <BoardCombo verdict={raid}>
+                <RaidDetail raid={cardRaid} />
+              </BoardCombo>
+            </VariantRow>
+          ) : null}
+          {shadowRaidVerdict && shadowRaid ? (
+            <VariantRow variant="Shadow">
               <BoardCombo verdict={shadowRaidVerdict}>
-                <span className="row-detail">Raids</span>
+                <RaidDetail raid={shadowRaid} />
               </BoardCombo>
-            ) : null}
-            {shadowPvpViable && shadowPvpBest ? (
-              <BoardCombo verdict={shadowPvpBest.verdict}>
-                <span className="row-detail">PvP, {leagueLabel(shadowPvpBest.league, data.leagues)}</span>
+            </VariantRow>
+          ) : null}
+          {megaRows.map(({ mega, raidData, verdict }) => (
+            <VariantRow key={mega.name} variant={shortFormName(mega.name, card.displayName)}>
+              <BoardCombo verdict={verdict}>
+                <RaidDetail raid={raidData} />
               </BoardCombo>
-            ) : null}
-            <TrendDetails
-              pvp={card.shadow?.pvp ?? null}
-              months={data.historyMonths}
-              leagues={data.leagues}
-              title="Shadow PvP grade over time"
-            />
-          </BoardRow>
-        ) : null}
+            </VariantRow>
+          ))}
+          {!raid && !shadowRaidVerdict && megaRows.length === 0 ? (
+            <p className="row-muted section-empty">No raid rating</p>
+          ) : null}
+        </BoardSection>
 
-        {viableMegas.length > 0 ? (
-          <BoardRow label="Mega">
-            {viableMegas.map(({ mega, verdict }) =>
-              verdict ? (
-                <div key={mega.name} className="row-combo">
-                  <GradeBadge grade={verdict} />
-                  <strong>{mega.name}</strong>
-                  <span className="row-detail">
-                    {verdict.label}
-                    {mega.announced ? ' (announced)' : ''}
-                  </span>
+        <BoardSection title="PvP">
+          {pvpRows.length > 0 ? (
+            pvpRows.map((row) => (
+              <VariantRow key={row.label} variant={row.label}>
+                <BoardCombo verdict={row.best.verdict}>
+                  <span className="row-detail">Best in {leagueLabel(row.best.league, data.leagues)}</span>
+                </BoardCombo>
+                <TrendDetails
+                  pvp={row.pvp}
+                  months={data.historyMonths}
+                  leagues={data.leagues}
+                  title={row.label === 'Shadow' ? 'Shadow PvP grade history' : 'PvP (normal) grade history'}
+                />
+              </VariantRow>
+            ))
+          ) : (
+            <p className="row-muted section-empty">Not ranked in PvP</p>
+          )}
+        </BoardSection>
+
+        <BoardSection title="DMAX">
+          {hasMaxRow ? (
+            <div className="dmax-body">
+              {maxAttack.map((item) => {
+                const verdict = maxAttackVerdict(item.rank, item.tier)
+                const typedVerdict = { ...verdict, label: `${verdict.label} for ${item.type}` }
+                return (
+                  <BoardCombo key={`${item.type}-${item.rank}-${item.maxMove}`} verdict={typedVerdict} />
+                )
+              })}
+              {maxTank.map((item) => (
+                <div key={`${item.attackType}-${item.score}`} className="row-combo">
+                  <span className="row-detail">Best Max tank vs {item.attackType}</span>
                 </div>
-              ) : null,
-            )}
-          </BoardRow>
-        ) : null}
-
-        {hasMaxRow ? (
-          <BoardRow label="Max">
-            {maxAttack.map((item) => {
-              const verdict = maxAttackVerdict(item.rank, item.tier)
-              const typedVerdict = { ...verdict, label: `${verdict.label} for ${item.type}` }
-              return (
-                <BoardCombo key={`${item.type}-${item.rank}-${item.maxMove}`} verdict={typedVerdict} />
-              )
-            })}
-            {maxTank.map((item) => (
-              <div key={`${item.attackType}-${item.score}`} className="row-combo">
-                <span className="row-detail">Best Max tank vs {item.attackType}</span>
-              </div>
-            ))}
-            {maxAttack.length === 0 && maxTank.length === 0 ? (
-              <p className="row-muted">Available, no top Max ranking</p>
-            ) : null}
-          </BoardRow>
-        ) : null}
+              ))}
+              {maxAttack.length === 0 && maxTank.length === 0 ? (
+                <p className="row-muted">Available, no top Max ranking</p>
+              ) : null}
+            </div>
+          ) : (
+            <p className="row-muted section-empty">Not available in Max Battles</p>
+          )}
+        </BoardSection>
 
         {family.length > 0 ? (
-          <div className="verdict-row family-row">
-            <span className="row-label">Family</span>
-            <div className="chip-row">
+          <BoardSection title="Family / Forms">
+            <div className="chip-row family-chips">
               {family.map((entry) => (
                 <a
                   key={entry.key}
@@ -435,7 +594,7 @@ function Detail({
                 </a>
               ))}
             </div>
-          </div>
+          </BoardSection>
         ) : null}
       </section>
 

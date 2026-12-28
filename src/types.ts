@@ -12,12 +12,9 @@ export type Moveset = {
 }
 
 export type RaidBase = {
-  edps: number
-  dps: number
-  tdo: number
+  tier: string
+  types: string[]
   moveset: Moveset
-  rank: number
-  total: number
 }
 
 export type Raid = RaidBase & {
