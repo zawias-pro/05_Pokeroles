@@ -1,7 +1,13 @@
 import { useEffect, useMemo, useRef, useState, type ReactNode } from 'react'
-import type { Card, League, Moveset, Pvp, PvpLeague, Pokedex, Raid, StatBlock } from './types'
-
-const LEAGUE_KEYS = ['great', 'ultra', 'master'] as const
+import type { Card, League, Moveset, Pokedex, Pvp, PvpLeague, Raid } from './types'
+import {
+  bestPvpLeague,
+  maxAttackVerdict,
+  pvpVerdict,
+  raidVerdict,
+  type Grade,
+  type Verdict,
+} from './grades'
 
 const TYPE_CLASS: Record<string, string> = {
   Normal: 'normal',
@@ -24,6 +30,14 @@ const TYPE_CLASS: Record<string, string> = {
   Fairy: 'fairy',
 }
 
+const LEAGUE_KEYS = ['great', 'ultra', 'master'] as const
+
+const LEAGUE_FALLBACK: Record<'great' | 'ultra' | 'master', { label: string; cp: string }> = {
+  great: { label: 'Great League', cp: '1500 CP' },
+  ultra: { label: 'Ultra League', cp: '2500 CP' },
+  master: { label: 'Master League', cp: 'No CP limit' },
+}
+
 function routeKey(): string | null {
   const hash = window.location.hash.replace(/^#\/?/, '')
   if (!hash.startsWith('pokemon/')) return null
@@ -37,33 +51,35 @@ function formatMonth(month: string | null): string {
   return date.toLocaleString('en-US', { month: 'short', year: 'numeric' })
 }
 
-function formatNumber(value: number, digits = 0): string {
-  return value.toLocaleString('en-US', {
-    minimumFractionDigits: digits,
-    maximumFractionDigits: digits,
-  })
+function leagueMeta(id: 'great' | 'ultra' | 'master', leagues: League[]) {
+  const league = leagues.find((item) => item.id === id)
+  if (league) {
+    return {
+      label: league.label,
+      cp: league.cp === 10000 ? 'No CP limit' : `${league.cp} CP`,
+    }
+  }
+  return LEAGUE_FALLBACK[id]
 }
 
 function TypeBadge({ type }: { type: string }) {
   return <span className={`type-badge type-${TYPE_CLASS[type] ?? 'unknown'}`}>{type}</span>
 }
 
-function StatGrid({ stats }: { stats: StatBlock }) {
+function GradeBadge({ grade, size = 'normal' }: { grade: Grade; size?: 'small' | 'normal' | 'big' }) {
   return (
-    <div className="stat-grid">
-      <div>
-        <span>Attack</span>
-        <strong>{stats.baseAttack}</strong>
-      </div>
-      <div>
-        <span>Defense</span>
-        <strong>{stats.baseDefense}</strong>
-      </div>
-      <div>
-        <span>Stamina</span>
-        <strong>{stats.baseStamina}</strong>
-      </div>
-    </div>
+    <span className={`grade grade-${grade.tone} grade-${size}`} aria-label={`Grade ${grade.letter}`}>
+      {grade.letter}
+    </span>
+  )
+}
+
+function VerdictLine({ verdict, showBadge = true }: { verdict: Verdict; showBadge?: boolean }) {
+  return (
+    <span className="verdict-line">
+      {showBadge ? <GradeBadge grade={verdict} /> : null}
+      <span>{verdict.label}</span>
+    </span>
   )
 }
 
@@ -79,29 +95,26 @@ function MovesetLine({ moveset }: { moveset: Moveset }) {
   )
 }
 
-function RaidStats({ raid }: { raid: Raid }) {
+function RaidVerdict({
+  raid,
+  shadow = false,
+}: {
+  raid: Raid
+  shadow?: boolean
+}) {
+  const verdict = raidVerdict(raid.rank, raid.total)
   return (
-    <div className="raid-grid">
-      <div className="metric-main">
-        <span>Raid rank</span>
-        <strong>
-          #{raid.rank}
-          <small> / {raid.total}</small>
-        </strong>
+    <div className="raid-verdict">
+      <div className="raid-verdict-main">
+        <GradeBadge grade={verdict} size="big" />
+        <div>
+          <strong>{shadow ? `Shadow: ${verdict.label}` : verdict.label}</strong>
+          <p>
+            Rank #{raid.rank} of {raid.total} attackers overall
+          </p>
+        </div>
       </div>
-      <div>
-        <span>eDPS</span>
-        <strong>{formatNumber(raid.edps, 2)}</strong>
-      </div>
-      <div>
-        <span>DPS</span>
-        <strong>{formatNumber(raid.dps, 2)}</strong>
-      </div>
-      <div>
-        <span>TDO</span>
-        <strong>{formatNumber(raid.tdo, 1)}</strong>
-      </div>
-      <div className="metric-wide">
+      <div className="raid-moveset">
         <span>Best moveset</span>
         <strong>
           <MovesetLine moveset={raid.moveset} />
@@ -111,88 +124,52 @@ function RaidStats({ raid }: { raid: Raid }) {
   )
 }
 
-function PvpTable({
-  pvp,
-  leagues,
-  title,
-}: {
-  pvp: Pvp | null
-  leagues: League[]
-  title?: string
-}) {
-  const hasAny = pvp && LEAGUE_KEYS.some((key) => pvp[key])
-  if (!hasAny) return null
+function PvpLeagueRows({ pvp, leagues }: { pvp: Pvp; leagues: League[] }) {
   return (
-    <div className="pvp-block">
-      {title ? <h3>{title}</h3> : null}
-      <div className="table-wrap">
-        <table className="data-table">
-          <thead>
-            <tr>
-              <th>League</th>
-              <th>Current rank</th>
-              <th>Rating</th>
-              <th>Best historical</th>
-              <th>Top moveset</th>
-            </tr>
-          </thead>
-          <tbody>
-            {LEAGUE_KEYS.map((key) => {
-              const league = leagues.find((item) => item.id === key)
-              const entry: PvpLeague | undefined = pvp?.[key]
-              return (
-                <tr key={key}>
-                  <td>
-                    <strong>{league?.label ?? key}</strong>
-                    <small>{league?.cp === 10000 ? 'No CP limit' : `${league?.cp} CP`}</small>
-                  </td>
-                  <td>
-                    {entry?.rank ? (
-                      <>
-                        <strong>#{entry.rank}</strong>
-                        <small> / {entry.total}</small>
-                      </>
-                    ) : (
-                      <span className="muted">Not ranked</span>
-                    )}
-                  </td>
-                  <td>
-                    {entry?.rating != null ? (
-                      <>
-                        <strong>{entry.rating}</strong>
-                        <small> score {entry.score}</small>
-                      </>
-                    ) : (
-                      <span className="muted">—</span>
-                    )}
-                  </td>
-                  <td>
-                    {entry?.bestRank ? (
-                      <>
-                        <strong>#{entry.bestRank}</strong>
-                        <small> {formatMonth(entry.bestMonth)}</small>
-                      </>
-                    ) : (
-                      <span className="muted">—</span>
-                    )}
-                  </td>
-                  <td>
-                    {entry?.moveset ? (
-                      <span className="moveset">
-                        {entry.moveset.fast}
-                        <span className="slash">/</span>
-                        {entry.moveset.charged.join(' / ')}
-                      </span>
-                    ) : (
-                      <span className="muted">—</span>
-                    )}
-                  </td>
-                </tr>
-              )
-            })}
-          </tbody>
-        </table>
-      </div>
+    <div className="pvp-rows">
+      {LEAGUE_KEYS.map((key) => {
+        const meta = leagueMeta(key, leagues)
+        const entry: PvpLeague | undefined = pvp[key]
+        if (!entry?.rank) {
+          return (
+            <div key={key} className="pvp-row is-empty">
+              <div className="pvp-row-head">
+                <strong>{meta.label}</strong>
+                <span className="muted">Not ranked in this league</span>
+              </div>
+            </div>
+          )
+        }
+        const verdict = pvpVerdict(entry.rank, entry.total)
+        return (
+          <div key={key} className="pvp-row">
+            <div className="pvp-row-head">
+              <div>
+                <strong>{meta.label}</strong>
+                <span className="pvp-cp">{meta.cp}</span>
+              </div>
+              <VerdictLine verdict={verdict} />
+              <span className="pvp-rank">
+                #{entry.rank} of {entry.total}
+              </span>
+            </div>
+            <div className="pvp-row-body">
+              {entry.moveset ? (
+                <span className="moveset">
+                  {entry.moveset.fast}
+                  <span className="slash">/</span>
+                  {entry.moveset.charged.join(' / ')}
+                </span>
+              ) : null}
+              {entry.bestRank ? (
+                <span className="pvp-peak">
+                  Peak: #{entry.bestRank} ({formatMonth(entry.bestMonth)})
+                </span>
+              ) : null}
+            </div>
+          </div>
+        )
+      })}
     </div>
   )
 }
@@ -228,10 +205,46 @@ function CardBadges({ card }: { card: Card }) {
   )
 }
 
+function ListGrades({ card }: { card: Card }) {
+  const raid = raidVerdict(card.raid.rank, card.raid.total)
+  const bestPvp = bestPvpLeague(card.pvp)
+  return (
+    <div className="list-grades">
+      <span className="list-grade" title={raid.label}>
+        <GradeBadge grade={raid} size="small" /> Raid
+      </span>
+      {bestPvp ? (
+        <span className="list-grade" title={bestPvp.verdict.label}>
+          <GradeBadge grade={bestPvp.verdict} size="small" /> PvP
+        </span>
+      ) : null}
+    </div>
+  )
+}
+
+function maxAttackTypeLabel(verdict: Verdict, type: string): string {
+  return `${verdict.label} for ${type}`
+}
+
 function Detail({ card, data }: { card: Card; data: Pokedex }) {
-  const hasMax =
-    card.max &&
-    (card.max.dynamax || card.max.gigantamax || card.max.attack.length > 0 || card.max.tank.length > 0)
+  const raid = raidVerdict(card.raid.rank, card.raid.total)
+  const bestPvp = bestPvpLeague(card.pvp)
+  const maxAttack = [...(card.max?.attack ?? [])].sort(
+    (a, b) => a.rank - b.rank || a.type.localeCompare(b.type),
+  )
+  const topMaxAttack = maxAttack[0]
+  const maxSummary = card.max
+    ? topMaxAttack
+      ? `${maxAttackTypeLabel(maxAttackVerdict(topMaxAttack.rank), topMaxAttack.type)} (#${topMaxAttack.rank})`
+      : card.max.dynamax && card.max.gigantamax
+        ? 'Dynamax and Gigantamax available, no top-10 ranking'
+        : card.max.dynamax
+          ? 'Dynamax available, no top-10 ranking'
+          : card.max.gigantamax
+            ? 'Gigantamax available, no top-10 ranking'
+            : ''
+    : null
+
   return (
     <main className="page detail">
       <a className="back-link" href="#/">
@@ -250,9 +263,42 @@ function Detail({ card, data }: { card: Card; data: Pokedex }) {
         <CardBadges card={card} />
       </header>
 
-      <div className="base-stats">
-        <StatGrid stats={card.stats} />
-      </div>
+      <section className="summary-panel" aria-label="At a glance">
+        <div className="summary-row">
+          <span className="summary-label">Raids</span>
+          <div className="summary-value">
+            <VerdictLine verdict={raid} />
+            <span className="summary-detail">
+              <MovesetLine moveset={card.raid.moveset} />
+            </span>
+          </div>
+        </div>
+        <div className="summary-row">
+          <span className="summary-label">PvP</span>
+          <div className="summary-value">
+            {card.pvp ? (
+              <>
+                <VerdictLine verdict={bestPvp ? bestPvp.verdict : { letter: 'D', tone: 'd', label: 'Not ranked' }} />
+                <span className="summary-detail">
+                  {bestPvp
+                    ? `Best in ${leagueMeta(bestPvp.league, data.leagues).label}`
+                    : 'Not ranked in PvPoke leagues'}
+                </span>
+              </>
+            ) : (
+              <span className="muted">Not ranked in PvPoke leagues</span>
+            )}
+          </div>
+        </div>
+        {maxSummary ? (
+          <div className="summary-row">
+            <span className="summary-label">Max</span>
+            <div className="summary-value">
+              <span>{maxSummary}</span>
+            </div>
+          </div>
+        ) : null}
+      </section>
 
       {card.otherForms.length > 0 ? (
         <div className="other-forms">
@@ -267,28 +313,28 @@ function Detail({ card, data }: { card: Card; data: Pokedex }) {
         </div>
       ) : null}
 
-      <Section title="Raids" subtitle="Level 40, neutral target, best moveset (eDPS ranking)">
-        <RaidStats raid={card.raid} />
+      <Section title="Raids" subtitle="Verdict from overall attacker ranking at level 40, neutral target">
+        <RaidVerdict raid={card.raid} />
         {card.shadow?.available && card.shadow.raid ? (
           <div className="sub-block">
-            <h3>Shadow</h3>
-            <RaidStats raid={card.shadow.raid} />
+            <RaidVerdict raid={card.shadow.raid} shadow />
           </div>
         ) : null}
       </Section>
 
       <Section
         title="PvP"
-        subtitle="PvPoke Great / Ultra / Master rankings with best historical rank from monthly snapshots"
+        subtitle="Verdict from PvPoke rankings in the three main leagues, with historical peak"
       >
         {card.pvp ? (
-          <PvpTable pvp={card.pvp} leagues={data.leagues} />
+          <PvpLeagueRows pvp={card.pvp} leagues={data.leagues} />
         ) : (
           <p className="muted">Not ranked in PvPoke leagues.</p>
         )}
         {card.shadow?.available && card.shadow.pvp ? (
           <div className="sub-block">
-            <PvpTable pvp={card.shadow.pvp} leagues={data.leagues} title="Shadow" />
+            <h3>Shadow</h3>
+            <PvpLeagueRows pvp={card.shadow.pvp} leagues={data.leagues} />
           </div>
         ) : null}
       </Section>
@@ -298,76 +344,85 @@ function Detail({ card, data }: { card: Card; data: Pokedex }) {
           <p className="muted">No Mega Evolution data for this Pokémon.</p>
         ) : (
           <div className="mega-list">
-            {card.mega.map((mega) => (
-              <article key={mega.name} className={`sub-card ${mega.announced ? 'is-announced' : ''}`}>
-                <div className="sub-card-head">
-                  <h3>{mega.name}</h3>
-                  <span className={`pill ${mega.announced ? 'pill-announced' : 'pill-live'}`}>
-                    {mega.announced ? 'Announced, not in game' : 'In game'}
-                  </span>
-                </div>
-                <div className="type-row">
-                  {mega.types.map((type) => (
-                    <TypeBadge key={type} type={type} />
-                  ))}
-                </div>
-                <StatGrid stats={mega.stats} />
-                {mega.raid ? (
-                  <>
-                    <RaidStats raid={mega.raid} />
-                    {mega.announced ? (
-                      <p className="note">Projected raid rank from Game Master stats and moves.</p>
-                    ) : null}
-                  </>
-                ) : null}
-              </article>
-            ))}
+            {card.mega.map((mega) => {
+              const verdict = mega.raid ? raidVerdict(mega.raid.rank, mega.raid.total) : null
+              return (
+                <article key={mega.name} className={`sub-card ${mega.announced ? 'is-announced' : ''}`}>
+                  <div className="sub-card-head">
+                    <h3>{mega.name}</h3>
+                    <span className={`pill ${mega.announced ? 'pill-announced' : 'pill-live'}`}>
+                      {mega.announced ? 'Announced, not in game' : 'In game'}
+                    </span>
+                  </div>
+                  <div className="type-row">
+                    {mega.types.map((type) => (
+                      <TypeBadge key={type} type={type} />
+                    ))}
+                  </div>
+                  {mega.raid && verdict ? (
+                    <div className="raid-verdict">
+                      <div className="raid-verdict-main">
+                        <GradeBadge grade={verdict} size="big" />
+                        <div>
+                          <strong>{mega.announced ? `Projected: ${verdict.label}` : verdict.label}</strong>
+                          <p>
+                            Rank #{mega.raid.rank} of {mega.raid.total} attackers
+                          </p>
+                        </div>
+                      </div>
+                      <div className="raid-moveset">
+                        <span>Best moveset</span>
+                        <strong>
+                          <MovesetLine moveset={mega.raid.moveset} />
+                        </strong>
+                      </div>
+                    </div>
+                  ) : null}
+                </article>
+              )
+            })}
           </div>
         )}
       </Section>
 
-      <Section title="Max Battles" subtitle="Pokémon GO Hub availability and Max Battle rankings">
-        {!hasMax ? (
+      <Section title="Max Battles" subtitle="Whether it is useful in Dynamax and Gigantamax battles">
+        {!card.max ? (
           <p className="muted">Not available in Dynamax or Gigantamax battles.</p>
         ) : (
           <>
             <div className="max-flags">
-              <span className={`flag ${card.max?.dynamax ? 'flag-on' : 'flag-off'}`}>
-                Dynamax {card.max?.dynamax ? 'available' : 'not available'}
-              </span>
-              <span className={`flag ${card.max?.gigantamax ? 'flag-on' : 'flag-off'}`}>
-                Gigantamax {card.max?.gigantamax ? 'available' : 'not available'}
-              </span>
+              {card.max.dynamax ? <span className="flag flag-on">Dynamax available</span> : null}
+              {card.max.gigantamax ? <span className="flag flag-on">Gigantamax available</span> : null}
             </div>
-            {card.max!.attack.length > 0 ? (
+            {maxAttack.length > 0 ? (
               <div className="max-block">
-                <h3>Max attack rankings</h3>
-                <ul className="rank-list">
-                  {[...card.max!.attack]
-                    .sort((a, b) => a.rank - b.rank || a.type.localeCompare(b.type))
-                    .map((item) => (
+                <h3>Max attack</h3>
+                <ul className="verdict-list">
+                  {maxAttack.map((item) => {
+                    const verdict = maxAttackVerdict(item.rank)
+                    return (
                       <li key={`${item.type}-${item.rank}-${item.maxMove}`}>
                         <span className="rank-tag">{item.type}</span>
-                        <span>
-                          <strong>#{item.rank}</strong> | Tier {item.tier} | {item.damage} DMG
-                        </span>
+                        <VerdictLine verdict={verdict} />
+                        <span className="muted">#{item.rank}</span>
                         <span className="moveset">
                           {item.fastMove} → {item.maxMove}
                         </span>
                       </li>
-                    ))}
+                    )
+                  })}
                 </ul>
               </div>
             ) : null}
-            {card.max!.tank.length > 0 ? (
+            {card.max.tank.length > 0 ? (
               <div className="max-block">
-                <h3>Max tank rankings</h3>
-                <ul className="rank-list">
-                  {card.max!.tank.map((item) => (
+                <h3>Max tank</h3>
+                <ul className="verdict-list">
+                  {card.max.tank.map((item) => (
                     <li key={`${item.attackType}-${item.score}`}>
                       <span className="rank-tag">vs {item.attackType}</span>
-                      <span>
-                        {item.hpLost}% HP lost / hit | score {item.score}
+                      <span className="verdict-line">
+                        <span>Best tank for this attack type</span>
                       </span>
                       <span className="moveset">{item.fastMove}</span>
                     </li>
@@ -375,8 +430,8 @@ function Detail({ card, data }: { card: Card; data: Pokedex }) {
                 </ul>
               </div>
             ) : null}
-            {card.max!.attack.length === 0 && card.max!.tank.length === 0 ? (
-              <p className="muted">Not in Hub top-10 attack or tank rankings.</p>
+            {maxAttack.length === 0 && card.max.tank.length === 0 ? (
+              <p className="muted">Not in the top Max Battle rankings.</p>
             ) : null}
           </>
         )}
@@ -408,7 +463,7 @@ function ListView({ data, query, setQuery }: { data: Pokedex; query: string; set
           <p className="eyebrow">Pokémon GO keeper reference</p>
           <h1>Pokéroles</h1>
           <p className="hero-copy">
-            Raids, PvP leagues, Mega Evolutions and Max Battles for every Pokémon.
+            Is it worth keeping? Check raid and PvP usefulness, Mega Evolutions and Max Battles.
           </p>
         </div>
       </header>
@@ -445,7 +500,10 @@ function ListView({ data, query, setQuery }: { data: Pokedex; query: string; set
                 ))}
               </span>
             </span>
-            <CardBadges card={card} />
+            <div className="list-side">
+              <ListGrades card={card} />
+              <CardBadges card={card} />
+            </div>
           </a>
         ))}
       </div>

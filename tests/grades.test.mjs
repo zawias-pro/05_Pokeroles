@@ -1,0 +1,33 @@
+import assert from 'node:assert/strict'
+import test from 'node:test'
+import { bestPvpLeague, gradeForRank, maxAttackVerdict, pvpVerdict, raidVerdict } from '../src/grades.ts'
+
+test('grade thresholds cover top tier down to off-meta', () => {
+  assert.equal(gradeForRank(1, 1000).letter, 'S')
+  assert.equal(gradeForRank(30, 1000).letter, 'A')
+  assert.equal(gradeForRank(100, 1000).letter, 'B')
+  assert.equal(gradeForRank(250, 1000).letter, 'C')
+  assert.equal(gradeForRank(500, 1000).letter, 'D')
+})
+
+test('raid and PvP verdicts read differently for the same percentile', () => {
+  assert.equal(raidVerdict(40, 1000).label, 'Strong raid attacker')
+  assert.equal(pvpVerdict(40, 1000).label, 'Strong meta')
+  assert.equal(pvpVerdict(500, 1000).label, 'Off-meta')
+})
+
+test('best PvP league picks the lowest percentile', () => {
+  const best = bestPvpLeague({
+    great: { rank: 300, total: 1200 },
+    ultra: { rank: 40, total: 800 },
+    master: { rank: 100, total: 400 },
+  })
+  assert.equal(best?.league, 'ultra')
+  assert.equal(best?.verdict.letter, 'A')
+})
+
+test('max attacker verdicts rank top-10 placements', () => {
+  assert.equal(maxAttackVerdict(1).letter, 'S')
+  assert.equal(maxAttackVerdict(4).letter, 'A')
+  assert.equal(maxAttackVerdict(9).letter, 'C')
+})
