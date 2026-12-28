@@ -65,6 +65,10 @@ export function maxAttackVerdict(rank: number): Verdict {
   return { letter, tone, label: MAX_ATTACK_LABELS[letter] }
 }
 
+export function isViable(grade: Grade): boolean {
+  return grade.letter === 'S' || grade.letter === 'A' || grade.letter === 'B'
+}
+
 export function bestPvpLeague(
   pvp: PvpLike | null,
 ): { league: LeagueId; ratio: number; verdict: Verdict } | null {

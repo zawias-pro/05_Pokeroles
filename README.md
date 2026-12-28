@@ -9,7 +9,7 @@ Pokémon GO keeper reference: pick a Pokémon, check raid usefulness, PvP rankin
 - **[PvPoke](https://github.com/pvpoke/pvpoke)** (MIT): current `rankings-{1500,2500,10000}.json` for Great / Ultra / Master plus monthly git-history snapshots since 2020 for the best historical rank.
 - **[Pokémon GO Hub database](https://db.pokemongohub.net)**: Dynamax and Gigantamax availability lists and Max Battle attacker / tank rankings. Respects robots.txt.
 
-Raid rankings are calculated locally from Game Master stats and moves with a DialgaDex/GamePress-style comprehensive DPS model at level 40, neutral target, level 1 party boost disabled. The ranking pool includes base forms, shadows and released or announced Megas.
+Raid rankings are calculated locally from Game Master stats and moves with a DialgaDex/GamePress-style comprehensive DPS model at level 40, neutral target. Two rankings are generated: solo and Party Power with 2 players; the UI defaults to Party Power on and has a toggle. The ranking pool includes base forms, shadows and released or announced Megas. The UI shows letter grades and short verdicts instead of raw stats.
 
 ## Commands
 

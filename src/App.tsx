@@ -1,7 +1,8 @@
 import { useEffect, useMemo, useRef, useState, type ReactNode } from 'react'
-import type { Card, League, Moveset, Pokedex, Pvp, PvpLeague, Raid } from './types'
+import type { Card, League, Moveset, Pokedex, Pvp, PvpLeague, Raid, RaidBase } from './types'
 import {
   bestPvpLeague,
+  isViable,
   maxAttackVerdict,
   pvpVerdict,
   raidVerdict,
@@ -62,6 +63,31 @@ function leagueMeta(id: 'great' | 'ultra' | 'master', leagues: League[]) {
   return LEAGUE_FALLBACK[id]
 }
 
+function activeRaid(raid: Raid | null, partyPower: boolean): RaidBase | null {
+  if (!raid) return null
+  return partyPower ? raid.party2 : raid
+}
+
+function PartyToggle({
+  partyPower,
+  setPartyPower,
+}: {
+  partyPower: boolean
+  setPartyPower: (value: boolean) => void
+}) {
+  return (
+    <label className="party-toggle" title="Raid grades use Party Power with 2 players when on">
+      <input
+        type="checkbox"
+        checked={partyPower}
+        onChange={(event) => setPartyPower(event.target.checked)}
+      />
+      <span className="switch" aria-hidden="true" />
+      <span>Party Power (2 players)</span>
+    </label>
+  )
+}
+
 function TypeBadge({ type }: { type: string }) {
   return <span className={`type-badge type-${TYPE_CLASS[type] ?? 'unknown'}`}>{type}</span>
 }
@@ -99,7 +125,7 @@ function RaidVerdict({
   raid,
   shadow = false,
 }: {
-  raid: Raid
+  raid: RaidBase
   shadow?: boolean
 }) {
   const verdict = raidVerdict(raid.rank, raid.total)
@@ -205,14 +231,17 @@ function CardBadges({ card }: { card: Card }) {
   )
 }
 
-function ListGrades({ card }: { card: Card }) {
-  const raid = raidVerdict(card.raid.rank, card.raid.total)
+function ListGrades({ card, partyPower }: { card: Card; partyPower: boolean }) {
+  const raid = activeRaid(card.raid, partyPower)
+  const raidV = raid ? raidVerdict(raid.rank, raid.total) : null
   const bestPvp = bestPvpLeague(card.pvp)
   return (
     <div className="list-grades">
-      <span className="list-grade" title={raid.label}>
-        <GradeBadge grade={raid} size="small" /> Raid
-      </span>
+      {raidV ? (
+        <span className="list-grade" title={raidV.label}>
+          <GradeBadge grade={raidV} size="small" /> Raid
+        </span>
+      ) : null}
       {bestPvp ? (
         <span className="list-grade" title={bestPvp.verdict.label}>
           <GradeBadge grade={bestPvp.verdict} size="small" /> PvP
@@ -226,8 +255,32 @@ function maxAttackTypeLabel(verdict: Verdict, type: string): string {
   return `${verdict.label} for ${type}`
 }
 
-function Detail({ card, data }: { card: Card; data: Pokedex }) {
-  const raid = raidVerdict(card.raid.rank, card.raid.total)
+function Detail({
+  card,
+  data,
+  partyPower,
+  setPartyPower,
+}: {
+  card: Card
+  data: Pokedex
+  partyPower: boolean
+  setPartyPower: (value: boolean) => void
+}) {
+  const cardRaid = activeRaid(card.raid, partyPower)
+  const raid = cardRaid ? raidVerdict(cardRaid.rank, cardRaid.total) : null
+  const shadowRaid = activeRaid(card.shadow?.raid ?? null, partyPower)
+  const shadowRaidVerdict = shadowRaid ? raidVerdict(shadowRaid.rank, shadowRaid.total) : null
+  const shadowPvpBest = bestPvpLeague(card.shadow?.pvp ?? null)
+  const shadowRaidViable = Boolean(shadowRaidVerdict && isViable(shadowRaidVerdict))
+  const shadowPvpViable = Boolean(shadowPvpBest && isViable(shadowPvpBest.verdict))
+  const showShadowSummary = card.shadow?.available && (shadowRaidViable || shadowPvpViable)
+
+  const megas = card.mega.map((mega) => {
+    const raid = activeRaid(mega.raid, partyPower)
+    return { mega, raid, verdict: raid ? raidVerdict(raid.rank, raid.total) : null }
+  })
+  const viableMegas = megas.filter((item) => item.verdict && isViable(item.verdict))
+
   const bestPvp = bestPvpLeague(card.pvp)
   const maxAttack = [...(card.max?.attack ?? [])].sort(
     (a, b) => a.rank - b.rank || a.type.localeCompare(b.type),
@@ -247,9 +300,12 @@ function Detail({ card, data }: { card: Card; data: Pokedex }) {
 
   return (
     <main className="page detail">
-      <a className="back-link" href="#/">
-        ← All Pokémon
-      </a>
+      <div className="detail-topline">
+        <a className="back-link" href="#/">
+          ← All Pokémon
+        </a>
+        <PartyToggle partyPower={partyPower} setPartyPower={setPartyPower} />
+      </div>
       <header className="detail-head">
         <div>
           <span className="dex-number">#{String(card.dex).padStart(3, '0')}</span>
@@ -267,22 +323,26 @@ function Detail({ card, data }: { card: Card; data: Pokedex }) {
         <div className="summary-row">
           <span className="summary-label">Raids</span>
           <div className="summary-value">
-            <VerdictLine verdict={raid} />
-            <span className="summary-detail">
-              <MovesetLine moveset={card.raid.moveset} />
-            </span>
+            {raid && cardRaid ? (
+              <>
+                <VerdictLine verdict={raid} />
+                <span className="summary-detail">
+                  <MovesetLine moveset={cardRaid.moveset} />
+                </span>
+              </>
+            ) : (
+              <span className="muted">No raid rating available</span>
+            )}
           </div>
         </div>
         <div className="summary-row">
           <span className="summary-label">PvP</span>
           <div className="summary-value">
-            {card.pvp ? (
+            {card.pvp && bestPvp ? (
               <>
-                <VerdictLine verdict={bestPvp ? bestPvp.verdict : { letter: 'D', tone: 'd', label: 'Not ranked' }} />
+                <VerdictLine verdict={bestPvp.verdict} />
                 <span className="summary-detail">
-                  {bestPvp
-                    ? `Best in ${leagueMeta(bestPvp.league, data.leagues).label}`
-                    : 'Not ranked in PvPoke leagues'}
+                  Best in {leagueMeta(bestPvp.league, data.leagues).label}
                 </span>
               </>
             ) : (
@@ -290,6 +350,44 @@ function Detail({ card, data }: { card: Card; data: Pokedex }) {
             )}
           </div>
         </div>
+        {showShadowSummary ? (
+          <div className="summary-row">
+            <span className="summary-label">Shadow</span>
+            <div className="summary-value">
+              {shadowRaidViable && shadowRaidVerdict ? (
+                <span className="summary-combo">
+                  <VerdictLine verdict={shadowRaidVerdict} />
+                  <span className="summary-detail">Raids</span>
+                </span>
+              ) : null}
+              {shadowPvpViable && shadowPvpBest ? (
+                <span className="summary-combo">
+                  <VerdictLine verdict={shadowPvpBest.verdict} />
+                  <span className="summary-detail">
+                    PvP, {leagueMeta(shadowPvpBest.league, data.leagues).label}
+                  </span>
+                </span>
+              ) : null}
+            </div>
+          </div>
+        ) : null}
+        {viableMegas.length > 0 ? (
+          <div className="summary-row">
+            <span className="summary-label">Mega</span>
+            <div className="summary-value">
+              {viableMegas.map(({ mega, verdict }) =>
+                verdict ? (
+                  <span key={mega.name} className="summary-combo">
+                    <strong>{mega.name}</strong>
+                    <GradeBadge grade={verdict} size="small" />
+                    <span>{verdict.label}</span>
+                    {mega.announced ? <span className="muted">(announced)</span> : null}
+                  </span>
+                ) : null,
+              )}
+            </div>
+          </div>
+        ) : null}
         {maxSummary ? (
           <div className="summary-row">
             <span className="summary-label">Max</span>
@@ -313,11 +411,22 @@ function Detail({ card, data }: { card: Card; data: Pokedex }) {
         </div>
       ) : null}
 
-      <Section title="Raids" subtitle="Verdict from overall attacker ranking at level 40, neutral target">
-        <RaidVerdict raid={card.raid} />
-        {card.shadow?.available && card.shadow.raid ? (
+      <Section
+        title="Raids"
+        subtitle={
+          partyPower
+            ? 'Verdict from overall attacker ranking at level 40 with Party Power (2 players)'
+            : 'Verdict from overall attacker ranking at level 40 solo'
+        }
+      >
+        {cardRaid ? (
+          <RaidVerdict raid={cardRaid} />
+        ) : (
+          <p className="muted">No raid rating available for this Pokémon.</p>
+        )}
+        {card.shadow?.available && shadowRaid ? (
           <div className="sub-block">
-            <RaidVerdict raid={card.shadow.raid} shadow />
+            <RaidVerdict raid={shadowRaid} shadow />
           </div>
         ) : null}
       </Section>
@@ -340,47 +449,44 @@ function Detail({ card, data }: { card: Card; data: Pokedex }) {
       </Section>
 
       <Section title="Mega Evolutions">
-        {card.mega.length === 0 ? (
+        {megas.length === 0 ? (
           <p className="muted">No Mega Evolution data for this Pokémon.</p>
         ) : (
           <div className="mega-list">
-            {card.mega.map((mega) => {
-              const verdict = mega.raid ? raidVerdict(mega.raid.rank, mega.raid.total) : null
-              return (
-                <article key={mega.name} className={`sub-card ${mega.announced ? 'is-announced' : ''}`}>
-                  <div className="sub-card-head">
-                    <h3>{mega.name}</h3>
-                    <span className={`pill ${mega.announced ? 'pill-announced' : 'pill-live'}`}>
-                      {mega.announced ? 'Announced, not in game' : 'In game'}
-                    </span>
-                  </div>
-                  <div className="type-row">
-                    {mega.types.map((type) => (
-                      <TypeBadge key={type} type={type} />
-                    ))}
-                  </div>
-                  {mega.raid && verdict ? (
-                    <div className="raid-verdict">
-                      <div className="raid-verdict-main">
-                        <GradeBadge grade={verdict} size="big" />
-                        <div>
-                          <strong>{mega.announced ? `Projected: ${verdict.label}` : verdict.label}</strong>
-                          <p>
-                            Rank #{mega.raid.rank} of {mega.raid.total} attackers
-                          </p>
-                        </div>
-                      </div>
-                      <div className="raid-moveset">
-                        <span>Best moveset</span>
-                        <strong>
-                          <MovesetLine moveset={mega.raid.moveset} />
-                        </strong>
+            {megas.map(({ mega, raid: megaRaid, verdict }) => (
+              <article key={mega.name} className={`sub-card ${mega.announced ? 'is-announced' : ''}`}>
+                <div className="sub-card-head">
+                  <h3>{mega.name}</h3>
+                  <span className={`pill ${mega.announced ? 'pill-announced' : 'pill-live'}`}>
+                    {mega.announced ? 'Announced, not in game' : 'In game'}
+                  </span>
+                </div>
+                <div className="type-row">
+                  {mega.types.map((type) => (
+                    <TypeBadge key={type} type={type} />
+                  ))}
+                </div>
+                {megaRaid && verdict ? (
+                  <div className="raid-verdict">
+                    <div className="raid-verdict-main">
+                      <GradeBadge grade={verdict} size="big" />
+                      <div>
+                        <strong>{mega.announced ? `Projected: ${verdict.label}` : verdict.label}</strong>
+                        <p>
+                          Rank #{megaRaid.rank} of {megaRaid.total} attackers
+                        </p>
                       </div>
                     </div>
-                  ) : null}
-                </article>
-              )
-            })}
+                    <div className="raid-moveset">
+                      <span>Best moveset</span>
+                      <strong>
+                        <MovesetLine moveset={megaRaid.moveset} />
+                      </strong>
+                    </div>
+                  </div>
+                ) : null}
+              </article>
+            ))}
           </div>
         )}
       </Section>
@@ -440,7 +546,19 @@ function Detail({ card, data }: { card: Card; data: Pokedex }) {
   )
 }
 
-function ListView({ data, query, setQuery }: { data: Pokedex; query: string; setQuery: (value: string) => void }) {
+function ListView({
+  data,
+  query,
+  setQuery,
+  partyPower,
+  setPartyPower,
+}: {
+  data: Pokedex
+  query: string
+  setQuery: (value: string) => void
+  partyPower: boolean
+  setPartyPower: (value: boolean) => void
+}) {
   const inputRef = useRef<HTMLInputElement>(null)
   const normalized = query.trim().toLowerCase()
   const filtered = useMemo(() => {
@@ -466,6 +584,7 @@ function ListView({ data, query, setQuery }: { data: Pokedex; query: string; set
             Is it worth keeping? Check raid and PvP usefulness, Mega Evolutions and Max Battles.
           </p>
         </div>
+        <PartyToggle partyPower={partyPower} setPartyPower={setPartyPower} />
       </header>
 
       <div className="search-wrap">
@@ -501,7 +620,7 @@ function ListView({ data, query, setQuery }: { data: Pokedex; query: string; set
               </span>
             </span>
             <div className="list-side">
-              <ListGrades card={card} />
+              <ListGrades card={card} partyPower={partyPower} />
               <CardBadges card={card} />
             </div>
           </a>
@@ -520,7 +639,14 @@ export default function App() {
   const [data, setData] = useState<Pokedex | null>(null)
   const [error, setError] = useState<string | null>(null)
   const [query, setQuery] = useState('')
+  const [partyPower, setPartyPower] = useState(
+    () => localStorage.getItem('pokeroles-party-power') !== 'off',
+  )
   const [activeKey, setActiveKey] = useState<string | null>(() => routeKey())
+
+  useEffect(() => {
+    localStorage.setItem('pokeroles-party-power', partyPower ? 'on' : 'off')
+  }, [partyPower])
 
   useEffect(() => {
     const onHash = () => setActiveKey(routeKey())
@@ -573,7 +699,22 @@ export default function App() {
         </main>
       )
     }
-    return <Detail card={activeCard} data={data} />
+    return (
+      <Detail
+        card={activeCard}
+        data={data}
+        partyPower={partyPower}
+        setPartyPower={setPartyPower}
+      />
+    )
   }
-  return <ListView data={data} query={query} setQuery={setQuery} />
+  return (
+    <ListView
+      data={data}
+      query={query}
+      setQuery={setQuery}
+      partyPower={partyPower}
+      setPartyPower={setPartyPower}
+    />
+  )
 }

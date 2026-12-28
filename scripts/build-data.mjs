@@ -190,7 +190,13 @@ function processPower(move) {
   return move.power
 }
 
-function combatDps(types, atk, def, hp, fast, charged) {
+function partyBoost(fastToChargedRatio, partySize) {
+  const fastMovesPerBoost = partySize === 2 ? 18 : partySize === 3 ? 9 : partySize === 4 ? 6 : null
+  if (!fastMovesPerBoost) return 0
+  return Math.max(0, Math.min(fastToChargedRatio / fastMovesPerBoost, 1))
+}
+
+function combatDps(types, atk, def, hp, fast, charged, partySize = 1) {
   const enemyDef = 180
   const y = 1340 / def
   const inCmDamage = 11670 / def
@@ -210,10 +216,17 @@ function combatDps(types, atk, def, hp, fast, charged) {
       processDuration(charged.duration)
   }
   if (fastDps > chargedDps) return fastDps
-  const cycleDps = (fastDps * chargedEps + chargedDps * fastEps) / (chargedEps + fastEps)
+  const timeOnField = hp / y
+  const fastToChargedRatio =
+    (timeOnField * -charged.energy_delta +
+      processDuration(charged.duration) * (x - 0.5 * hp)) /
+    (timeOnField * fast.energy_delta - processDuration(fast.duration) * (x - 0.5 * hp))
+  const chargedDpsAdjusted = chargedDps * (1 + partyBoost(fastToChargedRatio, partySize))
+  const cycleDps =
+    (fastDps * chargedEps + chargedDpsAdjusted * fastEps) / (chargedEps + fastEps)
   const dps =
     cycleDps +
-    ((chargedDps - fastDps) / (chargedEps + fastEps)) * (0.5 - x / hp) * y
+    ((chargedDpsAdjusted - fastDps) / (chargedEps + fastEps)) * (0.5 - x / hp) * y
   return fastDps > dps ? fastDps : Math.max(dps, 0)
 }
 
@@ -237,7 +250,7 @@ function equivalentDps(dps, tdo) {
 }
 
 function buildRaidCalculator(fastMoves, chargedMoves) {
-  return function calculateRaid(entry, { shadow = false } = {}) {
+  function calculateRaid(entry, { shadow = false, partySize = 1 } = {}) {
     const atkBase = (entry.stats.baseAttack + 15) * LEVEL_40_CPM * (shadow ? SHADOW_ATTACK : 1)
     const defBase = (entry.stats.baseDefense + 15) * LEVEL_40_CPM * (shadow ? SHADOW_DEFENSE : 1)
     const hpBase = (entry.stats.baseStamina + 15) * LEVEL_40_CPM
@@ -256,7 +269,7 @@ function buildRaidCalculator(fastMoves, chargedMoves) {
       for (const chargedSlot of charged) {
         const chargedMove = chargedMoves.get(chargedSlot.name)
         if (!chargedMove) continue
-        const dps = combatDps(entry.types, atkBase, defBase, hpBase, fastMove, chargedMove)
+        const dps = combatDps(entry.types, atkBase, defBase, hpBase, fastMove, chargedMove, partySize)
         if (!Number.isFinite(dps) || dps <= 0) continue
         const tdo = combatTdo(dps, defBase, hpBase)
         const edps = equivalentDps(dps, tdo)
@@ -283,6 +296,15 @@ function buildRaidCalculator(fastMoves, chargedMoves) {
       moveset: best.moveset,
     }
   }
+
+  function calculateRaidVariants(entry, { shadow = false } = {}) {
+    return {
+      solo: calculateRaid(entry, { shadow, partySize: 1 }),
+      party2: calculateRaid(entry, { shadow, partySize: 2 }),
+    }
+  }
+
+  return { calculateRaid, calculateRaidVariants }
 }
 
 function parseCells(rowHtml) {
@@ -567,7 +589,7 @@ async function main() {
 
   const fastMoveMap = moveMap(dialgaFm)
   const chargedMoveMap = moveMap(dialgaCm)
-  const calculateRaid = buildRaidCalculator(fastMoveMap, chargedMoveMap)
+  const { calculateRaidVariants } = buildRaidCalculator(fastMoveMap, chargedMoveMap)
 
   function matchCardForSlug(slug) {
     const target = slugTarget(slug)
@@ -621,14 +643,14 @@ async function main() {
     const key = `${entry.id}:${entry.name}:${entry.form}`
     if (megaSeen.has(key)) return
     megaSeen.add(key)
-    const raid = calculateRaid(entry)
     const item = {
       name: entry.name,
       types: entry.types,
       stats: entry.stats,
       released: Boolean(entry.released),
       announced: Boolean(announced || !entry.released),
-      raid,
+      raid: null,
+      _raidVariants: calculateRaidVariants(entry),
     }
     if (!megaByDex.has(entry.id)) megaByDex.set(entry.id, [])
     megaByDex.get(entry.id).push(item)
@@ -640,49 +662,54 @@ async function main() {
   }
 
   // Raid ranking pool: cards, shadows, released and announced megas.
-  const raidPool = []
-  const raidByRef = new Map()
+  const raidVariantsByRef = new Map()
   for (const card of cards) {
-    const raid = calculateRaid(card.dialga)
-    if (raid) {
-      raidByRef.set(`card:${card.pvpId}`, raid)
-      raidPool.push({ ref: `card:${card.pvpId}`, value: raid.edps })
-    }
+    const baseVariants = calculateRaidVariants(card.dialga)
+    if (baseVariants.solo) raidVariantsByRef.set(`card:${card.pvpId}`, baseVariants)
     if (card.dialga.shadow) {
-      const shadowRaid = calculateRaid(card.dialga, { shadow: true })
-      if (shadowRaid) {
-        raidByRef.set(`shadow:${card.pvpId}`, shadowRaid)
-        raidPool.push({ ref: `shadow:${card.pvpId}`, value: shadowRaid.edps })
-      }
+      const shadowVariants = calculateRaidVariants(card.dialga, { shadow: true })
+      if (shadowVariants.solo) raidVariantsByRef.set(`shadow:${card.pvpId}`, shadowVariants)
     }
   }
   for (const [dex, list] of megaByDex) {
     list.forEach((mega, index) => {
-      if (!mega.raid) return
-      const ref = `mega:${dex}:${index}`
-      raidByRef.set(ref, mega.raid)
-      raidPool.push({ ref, value: mega.raid.edps })
+      if (mega._raidVariants?.solo) raidVariantsByRef.set(`mega:${dex}:${index}`, mega._raidVariants)
     })
   }
-  raidPool.sort((a, b) => b.value - a.value)
-  const raidRank = new Map(raidPool.map((item, index) => [item.ref, index + 1]))
-  const raidTotal = raidPool.length
-  for (const card of cards) {
-    const baseRef = `card:${card.pvpId}`
-    const baseRaid = raidByRef.get(baseRef)
-    if (baseRaid) baseRaid.rank = raidRank.get(baseRef)
-    const shadowRef = `shadow:${card.pvpId}`
-    const shadowRaid = raidByRef.get(shadowRef)
-    if (shadowRaid) shadowRaid.rank = raidRank.get(shadowRef)
-    if (card.dialga.shadow && shadowRaid) {
-      shadowRaid.rank = raidRank.get(shadowRef)
+  function rankVariant(key) {
+    const entries = []
+    for (const [ref, variants] of raidVariantsByRef) {
+      if (variants[key]) entries.push({ ref, value: variants[key].edps })
     }
+    entries.sort((a, b) => b.value - a.value)
+    return {
+      ranks: new Map(entries.map((item, index) => [item.ref, index + 1])),
+      total: entries.length,
+    }
+  }
+  const soloRanks = rankVariant('solo')
+  const party2Ranks = rankVariant('party2')
+  function finalizeRaid(ref) {
+    const variants = raidVariantsByRef.get(ref)
+    if (!variants?.solo) return null
+    const result = {
+      ...variants.solo,
+      rank: soloRanks.ranks.get(ref),
+      total: soloRanks.total,
+    }
+    if (variants.party2) {
+      result.party2 = {
+        ...variants.party2,
+        rank: party2Ranks.ranks.get(ref),
+        total: party2Ranks.total,
+      }
+    }
+    return result
   }
   for (const [dex, list] of megaByDex) {
     list.forEach((mega, index) => {
-      if (!mega.raid) return
-      mega.raid.rank = raidRank.get(`mega:${dex}:${index}`)
-      mega.raid.total = raidTotal
+      mega.raid = finalizeRaid(`mega:${dex}:${index}`)
+      delete mega._raidVariants
     })
   }
 
@@ -714,9 +741,9 @@ async function main() {
 
   const outputCards = cards.map((card) => {
     const key = card.pvpId
-    const raid = raidByRef.get(`card:${card.pvpId}`) ?? calculateRaid(card.dialga)
+    const raid = finalizeRaid(`card:${card.pvpId}`)
     const shadowPvpId = shadowByBase.get(card.pvpId) ?? null
-    const shadowRaid = card.dialga.shadow ? raidByRef.get(`shadow:${card.pvpId}`) ?? null : null
+    const shadowRaid = card.dialga.shadow ? finalizeRaid(`shadow:${card.pvpId}`) : null
     const megas = card.dialga.form === 'Normal' ? (megaByDex.get(card.dialga.id) ?? []) : []
     const max = maxByCardKey.get(`${card.dialga.id}:${card.dialga.form}`) ?? null
     return {
@@ -728,12 +755,12 @@ async function main() {
       formLabel: card.formLabel,
       types: card.dialga.types,
       stats: card.dialga.stats,
-      raid: { ...raid, total: raidTotal },
+      raid,
       pvp: pvpPayload(card.pvpId),
       shadow: card.dialga.shadow
         ? {
             available: true,
-            raid: shadowRaid ? { ...shadowRaid, total: raidTotal } : null,
+            raid: shadowRaid,
             pvp: shadowPvpId ? pvpPayload(shadowPvpId) : null,
           }
         : null,

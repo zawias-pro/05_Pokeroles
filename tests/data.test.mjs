@@ -19,6 +19,8 @@ test('Charizard has raid rank, PvP history, megas and Max availability', () => {
   assert.ok(card)
   assert.ok(card.raid.rank > 0)
   assert.ok(card.raid.moveset.fast)
+  assert.ok(card.raid.party2.rank > 0)
+  assert.ok(card.raid.party2.moveset.fast)
   assert.ok(card.pvp.great.rank > 0)
   assert.ok(card.pvp.great.bestRank <= card.pvp.great.rank)
   assert.ok(/^\d{4}-\d{2}$/.test(card.pvp.great.bestMonth))
@@ -28,6 +30,11 @@ test('Charizard has raid rank, PvP history, megas and Max availability', () => {
   )
   assert.equal(card.max?.dynamax, true)
   assert.equal(card.max?.gigantamax, true)
+})
+
+test('Pokémon without damaging moves have no raid rating', () => {
+  assert.equal(byKey.get('ditto').raid, null)
+  assert.equal(byKey.get('smeargle').raid, null)
 })
 
 test('announced megas are marked and projected in raid rank', () => {

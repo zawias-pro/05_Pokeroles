@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict'
 import test from 'node:test'
-import { bestPvpLeague, gradeForRank, maxAttackVerdict, pvpVerdict, raidVerdict } from '../src/grades.ts'
+import { bestPvpLeague, gradeForRank, isViable, maxAttackVerdict, pvpVerdict, raidVerdict } from '../src/grades.ts'
 
 test('grade thresholds cover top tier down to off-meta', () => {
   assert.equal(gradeForRank(1, 1000).letter, 'S')
@@ -24,6 +24,13 @@ test('best PvP league picks the lowest percentile', () => {
   })
   assert.equal(best?.league, 'ultra')
   assert.equal(best?.verdict.letter, 'A')
+})
+
+test('viable covers S, A and B only', () => {
+  assert.equal(isViable(gradeForRank(1, 1000)), true)
+  assert.equal(isViable(gradeForRank(100, 1000)), true)
+  assert.equal(isViable(gradeForRank(250, 1000)), false)
+  assert.equal(isViable(gradeForRank(900, 1000)), false)
 })
 
 test('max attacker verdicts rank top-10 placements', () => {

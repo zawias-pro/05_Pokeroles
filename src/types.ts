@@ -11,13 +11,17 @@ export type Moveset = {
   eliteCharged?: boolean
 }
 
-export type Raid = {
+export type RaidBase = {
   edps: number
   dps: number
   tdo: number
   moveset: Moveset
   rank: number
   total: number
+}
+
+export type Raid = RaidBase & {
+  party2: RaidBase
 }
 
 export type PvpMoveset = {
@@ -91,7 +95,7 @@ export type Card = {
   formLabel: string
   types: string[]
   stats: StatBlock
-  raid: Raid
+  raid: Raid | null
   pvp: Pvp | null
   shadow: Shadow | null
   mega: Mega[]
