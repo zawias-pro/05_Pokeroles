@@ -4,10 +4,20 @@ import {
   useRef,
   useState,
   type CSSProperties,
+  type MouseEvent as ReactMouseEvent,
   type PointerEvent as ReactPointerEvent,
   type ReactNode,
+  type RefObject,
 } from 'react'
-import type { Card, League, Moveset, Pokedex, Pvp, Raid, RaidBase } from './types'
+import type { Card, League, Moveset, Pokedex, Pvp, RaidBase } from './types'
+import {
+  activeRaid,
+  filterCards,
+  LIST_FILTERS,
+  matchesQuery,
+  PAGE_SIZE,
+  type ListFilter,
+} from './list'
 import {
   bestPvpLeague,
   isViable,
@@ -250,11 +260,6 @@ function TrendDetails({
   )
 }
 
-function activeRaid(raid: Raid | null, partyPower: boolean): RaidBase | null {
-  if (!raid) return null
-  return partyPower ? raid.party2 : raid
-}
-
 function PartyToggle({
   partyPower,
   setPartyPower,
@@ -266,11 +271,12 @@ function PartyToggle({
     <label className="party-toggle" title="Raid verdicts use Party Power with 2 players when on">
       <input
         type="checkbox"
+        aria-label="Party Power (2)"
         checked={partyPower}
         onChange={(event) => setPartyPower(event.target.checked)}
       />
       <span className="switch" aria-hidden="true" />
-      <span>Party Power (2)</span>
+      <span className="party-label">Party Power (2)</span>
     </label>
   )
 }
@@ -433,16 +439,10 @@ function Detail({
   card,
   data,
   partyPower,
-  setPartyPower,
-  theme,
-  setTheme,
 }: {
   card: Card
   data: Pokedex
   partyPower: boolean
-  setPartyPower: (value: boolean) => void
-  theme: Theme
-  setTheme: (value: Theme) => void
 }) {
   const cardRaid = activeRaid(card.raid, partyPower)
   const raid = cardRaid ? raidTierVerdict(cardRaid.tier) : null
@@ -492,16 +492,6 @@ function Detail({
 
   return (
     <main className="page detail">
-      <div className="detail-topbar">
-        <a className="back-link" href="#/">
-          ← All
-        </a>
-        <div className="top-controls">
-          <PartyToggle partyPower={partyPower} setPartyPower={setPartyPower} />
-          <ThemeToggle theme={theme} setTheme={setTheme} />
-        </div>
-      </div>
-
       <header className="detail-hero" style={heroStyle}>
         <span className="dex-number">#{String(card.dex).padStart(3, '0')}</span>
         <h1>{card.displayName}</h1>
@@ -612,75 +602,238 @@ function Footer({ generatedAt }: { generatedAt: string }) {
   )
 }
 
-function ListView({
-  data,
+function SearchBox({
   query,
   setQuery,
+  inputRef,
+  onEnter,
+}: {
+  query: string
+  setQuery: (value: string) => void
+  inputRef: RefObject<HTMLInputElement | null>
+  onEnter: () => void
+}) {
+  const clear = () => {
+    setQuery('')
+    inputRef.current?.focus()
+  }
+  return (
+    <div className="search-box">
+      <span aria-hidden="true">⌕</span>
+      <input
+        ref={inputRef}
+        type="search"
+        value={query}
+        onChange={(event) => setQuery(event.target.value)}
+        onKeyDown={(event) => {
+          if (event.key === 'Escape') {
+            event.preventDefault()
+            setQuery('')
+          } else if (event.key === 'Enter') {
+            event.preventDefault()
+            onEnter()
+          }
+        }}
+        placeholder="Search Pokémon"
+        aria-label="Search Pokémon"
+      />
+      {query.length > 0 ? (
+        <button
+          type="button"
+          className="search-clear"
+          aria-label="Clear search"
+          onClick={clear}
+        >
+          ×
+        </button>
+      ) : null}
+    </div>
+  )
+}
+
+function SearchResults({
+  results,
+  total,
+  partyPower,
+  onOpenCard,
+  onSeeAll,
+}: {
+  results: Card[]
+  total: number
+  partyPower: boolean
+  onOpenCard: (event: ReactMouseEvent<HTMLAnchorElement>, key: string) => void
+  onSeeAll: () => void
+}) {
+  return (
+    <div className="search-results" aria-label="Search results">
+      {results.length === 0 ? (
+        <p className="search-empty">No Pokémon match this search.</p>
+      ) : (
+        results.map((card) => (
+          <a
+            key={card.key}
+            className="search-result"
+            href={`#/pokemon/${encodeURIComponent(card.key)}`}
+            onClick={(event) => onOpenCard(event, card.key)}
+          >
+            <span className="search-result-main">
+              <strong>{card.displayName}</strong>
+              <TypeItems types={card.types} />
+            </span>
+            <ListGrades card={card} partyPower={partyPower} />
+          </a>
+        ))
+      )}
+      {results.length > 0 ? (
+        <button type="button" className="search-all" onClick={onSeeAll}>
+          See all {total} results
+        </button>
+      ) : null}
+    </div>
+  )
+}
+
+function AppHeader({
+  isDetail,
+  query,
+  setQuery,
+  inputRef,
   partyPower,
   setPartyPower,
   theme,
   setTheme,
+  onHome,
+  onFirstResult,
+  dropdownResults,
+  totalResults,
+  onOpenCard,
+  onSeeAll,
 }: {
-  data: Pokedex
+  isDetail: boolean
   query: string
   setQuery: (value: string) => void
+  inputRef: RefObject<HTMLInputElement | null>
   partyPower: boolean
   setPartyPower: (value: boolean) => void
   theme: Theme
   setTheme: (value: Theme) => void
+  onHome: (event: ReactMouseEvent<HTMLAnchorElement>) => void
+  onFirstResult: () => void
+  dropdownResults: Card[]
+  totalResults: number
+  onOpenCard: (event: ReactMouseEvent<HTMLAnchorElement>, key: string) => void
+  onSeeAll: () => void
 }) {
-  const inputRef = useRef<HTMLInputElement>(null)
+  return (
+    <header className={`app-header${isDetail ? ' is-detail' : ''}`}>
+      <div className="app-header-inner">
+        <div className="app-header-row">
+          <div className="app-brand">
+            {isDetail ? (
+              <a className="back-link" href="#/" onClick={onHome}>
+                ← All
+              </a>
+            ) : null}
+            {isDetail ? (
+              <a className="wordmark" href="#/" onClick={onHome}>
+                Pokéroles
+              </a>
+            ) : (
+              <h1 className="wordmark">
+                <a href="#/" onClick={onHome}>
+                  Pokéroles
+                </a>
+              </h1>
+            )}
+          </div>
+          <div className="app-search">
+            <SearchBox
+              query={query}
+              setQuery={setQuery}
+              inputRef={inputRef}
+              onEnter={onFirstResult}
+            />
+            {isDetail && query.trim() ? (
+              <SearchResults
+                results={dropdownResults}
+                total={totalResults}
+                partyPower={partyPower}
+                onOpenCard={onOpenCard}
+                onSeeAll={onSeeAll}
+              />
+            ) : null}
+          </div>
+          <div className="top-controls">
+            <PartyToggle partyPower={partyPower} setPartyPower={setPartyPower} />
+            <ThemeToggle theme={theme} setTheme={setTheme} />
+          </div>
+        </div>
+      </div>
+    </header>
+  )
+}
+
+function ListView({
+  data,
+  query,
+  partyPower,
+  onOpenCard,
+}: {
+  data: Pokedex
+  query: string
+  partyPower: boolean
+  onOpenCard: (event: ReactMouseEvent<HTMLAnchorElement>, key: string) => void
+}) {
+  const [filter, setFilter] = useState<ListFilter>('top')
+  const [visibleCount, setVisibleCount] = useState(PAGE_SIZE)
   const normalized = query.trim().toLowerCase()
   const filtered = useMemo(() => {
-    if (!normalized) return data.cards
-    const compact = normalized.replace(/[^a-z0-9]/g, '')
-    return data.cards.filter((card) => {
-      const name = card.displayName.toLowerCase()
-      return (
-        name.includes(normalized) ||
-        name.replace(/[^a-z0-9]/g, '').includes(compact) ||
-        card.types.some((type) => type.toLowerCase() === normalized)
-      )
-    })
-  }, [data.cards, normalized])
+    if (normalized) return data.cards.filter((card) => matchesQuery(card, query))
+    return filterCards(data.cards, filter, partyPower)
+  }, [data.cards, filter, partyPower, query, normalized])
+  useEffect(() => {
+    setVisibleCount(PAGE_SIZE)
+  }, [normalized, filter, partyPower])
+  const shown = filtered.slice(0, visibleCount)
+  const remaining = filtered.length - shown.length
+  const filterLabel = LIST_FILTERS.find((item) => item.id === filter)?.label ?? filter
+  const countText = normalized
+    ? `${filtered.length} of ${data.cards.length} Pokémon`
+    : filter === 'all'
+      ? `${data.cards.length} Pokémon`
+      : `${filtered.length} of ${data.cards.length} Pokémon (${filterLabel})`
 
   return (
     <main className="page">
-      <header className="hero">
-        <div className="hero-main">
-          <h1>Pokéroles</h1>
-          <p className="hero-copy">What is it good for? Quick raid and PvP verdicts.</p>
-        </div>
-        <div className="top-controls">
-          <PartyToggle partyPower={partyPower} setPartyPower={setPartyPower} />
-          <ThemeToggle theme={theme} setTheme={setTheme} />
-        </div>
-      </header>
+      <div className="list-head">
+        <p className="hero-copy">What is it good for? Quick raid and PvP verdicts.</p>
+        <span className="result-count">{countText}</span>
+      </div>
 
-      <div className="search-wrap">
-        <label className="search-box">
-          <span aria-hidden="true">⌕</span>
-          <input
-            ref={inputRef}
-            type="search"
-            value={query}
-            onChange={(event) => setQuery(event.target.value)}
-            placeholder="Search Pokémon"
-            aria-label="Search Pokémon"
-          />
-        </label>
-        <span className="result-count">
-          {filtered.length === data.cards.length
-            ? `${data.cards.length} Pokémon`
-            : `${filtered.length} of ${data.cards.length} Pokémon`}
-        </span>
+      <div className="filter-row" role="group" aria-label="Filter Pokémon">
+        {LIST_FILTERS.map((item) => (
+          <button
+            key={item.id}
+            type="button"
+            className="filter-chip"
+            aria-pressed={filter === item.id}
+            onClick={() => setFilter(item.id)}
+          >
+            {item.label}
+          </button>
+        ))}
       </div>
 
       <div className="card-grid">
-        {filtered.map((card) => {
+        {shown.map((card) => {
           const flags = availabilityText(card)
           return (
-            <a key={card.key} className="list-card" href={`#/pokemon/${encodeURIComponent(card.key)}`}>
+            <a
+              key={card.key}
+              className="list-card"
+              href={`#/pokemon/${encodeURIComponent(card.key)}`}
+              onClick={(event) => onOpenCard(event, card.key)}
+            >
               <span
                 className="avatar"
                 style={{ '--type-color': typeColor(card.types[0] ?? 'Normal') } as CSSProperties}
@@ -700,7 +853,20 @@ function ListView({
           )
         })}
       </div>
-      {filtered.length === 0 ? <p className="empty">No Pokémon match “{query}”.</p> : null}
+      {filtered.length === 0 ? (
+        <p className="empty">
+          {normalized ? `No Pokémon match “${query}”.` : 'No Pokémon in this view.'}
+        </p>
+      ) : null}
+      {remaining > 0 ? (
+        <button
+          type="button"
+          className="load-more"
+          onClick={() => setVisibleCount((count) => count + PAGE_SIZE)}
+        >
+          Load more ({remaining} more)
+        </button>
+      ) : null}
       <Footer generatedAt={data.generatedAt} />
     </main>
   )
@@ -715,6 +881,8 @@ export default function App() {
   )
   const [theme, setTheme] = useState<Theme>(() => resolveInitialTheme())
   const [activeKey, setActiveKey] = useState<string | null>(() => routeKey())
+  const inputRef = useRef<HTMLInputElement>(null)
+  const normalizedQuery = query.trim().toLowerCase()
 
   useEffect(() => {
     const onHash = () => setActiveKey(routeKey())
@@ -749,6 +917,73 @@ export default function App() {
     () => (data && activeKey ? data.cards.find((card) => card.key === activeKey) ?? null : null),
     [data, activeKey],
   )
+  const searchResults = useMemo(() => {
+    if (!normalizedQuery || !data) return []
+    return data.cards.filter((card) => matchesQuery(card, query))
+  }, [data, query, normalizedQuery])
+
+  const openCard = (event: ReactMouseEvent<HTMLAnchorElement> | null, key: string) => {
+    if (event) {
+      if (
+        event.metaKey ||
+        event.ctrlKey ||
+        event.shiftKey ||
+        event.altKey ||
+        event.button !== 0
+      ) {
+        return
+      }
+      event.preventDefault()
+    }
+    const hadQuery = query.trim().length > 0
+    if (hadQuery) setQuery('')
+    window.location.hash = `#/pokemon/${encodeURIComponent(key)}`
+    if (hadQuery) inputRef.current?.focus()
+  }
+
+  const goHome = (event?: ReactMouseEvent<HTMLAnchorElement>) => {
+    if (event) {
+      if (
+        event.metaKey ||
+        event.ctrlKey ||
+        event.shiftKey ||
+        event.altKey ||
+        event.button !== 0
+      ) {
+        return
+      }
+      event.preventDefault()
+    }
+    setQuery('')
+    window.location.hash = '#/'
+  }
+
+  const seeAllResults = () => {
+    window.location.hash = '#/'
+  }
+
+  const openFirstResult = () => {
+    if (searchResults.length > 0) openCard(null, searchResults[0].key)
+  }
+
+  const renderHeader = (isDetail: boolean) => (
+    <AppHeader
+      isDetail={isDetail}
+      query={query}
+      setQuery={setQuery}
+      inputRef={inputRef}
+      partyPower={partyPower}
+      setPartyPower={setPartyPower}
+      theme={theme}
+      setTheme={setTheme}
+      onHome={goHome}
+      onFirstResult={openFirstResult}
+      dropdownResults={searchResults.slice(0, 8)}
+      totalResults={searchResults.length}
+      onOpenCard={openCard}
+      onSeeAll={seeAllResults}
+    />
+  )
 
   if (error) {
     return (
@@ -768,34 +1003,28 @@ export default function App() {
   if (activeKey) {
     if (!activeCard) {
       return (
-        <main className="page state">
-          <h1>Pokémon not found</h1>
-          <a className="back-link" href="#/">
-            ← All
-          </a>
-        </main>
+        <>
+          {renderHeader(true)}
+          <main className="page state">
+            <h1>Pokémon not found</h1>
+            <a className="back-link" href="#/" onClick={goHome}>
+              ← All
+            </a>
+          </main>
+        </>
       )
     }
     return (
-      <Detail
-        card={activeCard}
-        data={data}
-        partyPower={partyPower}
-        setPartyPower={setPartyPower}
-        theme={theme}
-        setTheme={setTheme}
-      />
+      <>
+        {renderHeader(true)}
+        <Detail card={activeCard} data={data} partyPower={partyPower} />
+      </>
     )
   }
   return (
-    <ListView
-      data={data}
-      query={query}
-      setQuery={setQuery}
-      partyPower={partyPower}
-      setPartyPower={setPartyPower}
-      theme={theme}
-      setTheme={setTheme}
-    />
+    <>
+      {renderHeader(false)}
+      <ListView data={data} query={query} partyPower={partyPower} onOpenCard={openCard} />
+    </>
   )
 }

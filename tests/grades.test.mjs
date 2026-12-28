@@ -51,8 +51,9 @@ test('viable covers S, A and B only', () => {
 })
 
 test('max attacker verdicts use Hub tier when present and rank as fallback', () => {
-  assert.equal(maxAttackVerdict(1, 'SS').letter, 'SS')
+  assert.equal(maxAttackVerdict(1, 'SS').letter, 'S')
   assert.equal(maxAttackVerdict(1, 'SS').label, 'Top Max attacker')
+  assert.equal(maxAttackVerdict(1, 'S').letter, 'S')
   assert.equal(maxAttackVerdict(3, 'A').letter, 'A')
   assert.equal(maxAttackVerdict(3, 'A').label, 'Strong Max attacker')
   assert.equal(maxAttackVerdict(1).letter, 'S')

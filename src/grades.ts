@@ -1,4 +1,4 @@
-export type GradeLetter = 'SS' | 'S' | 'A' | 'B' | 'C' | 'D'
+export type GradeLetter = 'S' | 'A' | 'B' | 'C' | 'D'
 
 export type Grade = {
   letter: GradeLetter
@@ -26,7 +26,6 @@ export function gradeForRank(rank: number, total: number): Grade {
 }
 
 const RAID_LABELS: Record<GradeLetter, string> = {
-  SS: 'Top-tier raid attacker',
   S: 'Top-tier raid attacker',
   A: 'Strong raid attacker',
   B: 'Good raid attacker',
@@ -35,7 +34,6 @@ const RAID_LABELS: Record<GradeLetter, string> = {
 }
 
 const PVP_LABELS: Record<GradeLetter, string> = {
-  SS: 'Top meta',
   S: 'Top meta',
   A: 'Strong meta',
   B: 'Viable',
@@ -78,21 +76,19 @@ const MAX_ATTACK_LABELS: Record<'top' | 'strong' | 'useful' | 'situational' | 'w
 
 export function maxAttackVerdict(rank: number, tier?: string): Verdict {
   const hubTier = tier?.toUpperCase().replace(/[^A-Z]/g, '')
+  const hubLetter: GradeLetter | null =
+    hubTier === 'SS' || hubTier === 'S'
+      ? 'S'
+      : hubTier === 'A' || hubTier === 'B' || hubTier === 'C' || hubTier === 'D'
+        ? (hubTier as GradeLetter)
+        : null
   const letter: GradeLetter =
-    hubTier === 'SS' || hubTier === 'S' || hubTier === 'A' || hubTier === 'B' || hubTier === 'C' || hubTier === 'D'
-      ? (hubTier as GradeLetter)
-      : rank <= 2
-        ? 'S'
-        : rank <= 4
-          ? 'A'
-          : rank <= 7
-            ? 'B'
-            : rank <= 10
-              ? 'C'
-              : 'D'
-  const tone: Grade['tone'] = letter === 'SS' || letter === 'S' ? 's' : letter === 'A' ? 'a' : letter === 'B' ? 'b' : letter === 'C' ? 'c' : 'd'
+    hubLetter ??
+    (rank <= 2 ? 'S' : rank <= 4 ? 'A' : rank <= 7 ? 'B' : rank <= 10 ? 'C' : 'D')
+  const tone: Grade['tone'] =
+    letter === 'S' ? 's' : letter === 'A' ? 'a' : letter === 'B' ? 'b' : letter === 'C' ? 'c' : 'd'
   const key =
-    letter === 'SS' || letter === 'S'
+    letter === 'S'
       ? 'top'
       : letter === 'A'
         ? 'strong'
