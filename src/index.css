@@ -683,24 +683,28 @@ input {
   min-width: 0;
 }
 
-.raid-modes {
+.raid-modes,
+.pvp-leagues {
   display: grid;
   gap: 8px;
 }
 
-.raid-mode {
+.raid-mode,
+.pvp-league {
   display: grid;
   grid-template-columns: 84px minmax(0, 1fr);
   gap: 8px;
   align-items: start;
 }
 
-.raid-mode + .raid-mode {
+.raid-mode + .raid-mode,
+.pvp-league + .pvp-league {
   padding-top: 8px;
   border-top: 1px solid var(--line-soft);
 }
 
-.raid-mode-label {
+.raid-mode-label,
+.pvp-league-label {
   padding-top: 4px;
   font-size: 10px;
   font-weight: 700;
@@ -898,7 +902,8 @@ input {
     gap: 8px;
   }
 
-  .raid-mode {
+  .raid-mode,
+  .pvp-league {
     grid-template-columns: 72px minmax(0, 1fr);
     gap: 6px;
   }

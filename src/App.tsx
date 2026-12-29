@@ -21,6 +21,7 @@ import {
   bestPvpLeague,
   isViable,
   maxAttackVerdict,
+  pvpVerdict,
   raidTierVerdict,
   type Grade,
   type Verdict,
@@ -177,12 +178,11 @@ function TrendDetails({
               <div className="trend-head">
                 <span className="trend-label">{row.label}</span>
                 <span className="trend-meta">
-                  <span
-                    className={`xl-tag${row.xl ? ' is-needed' : ''}`}
-                    title={row.xl ? 'Requires Candy XL' : 'No Candy XL needed'}
-                  >
-                    {row.xl ? 'XL candy needed' : 'No XL candy needed'}
-                  </span>
+                  {row.xl ? (
+                    <span className="xl-tag is-needed" title="Requires Candy XL">
+                      XL candy needed
+                    </span>
+                  ) : null}
                   {current ? (
                     <GradeBadge grade={current} size="small" />
                   ) : (
@@ -519,14 +519,10 @@ function Detail({ card, data }: { card: Card; data: Pokedex }) {
     ? { href: card.max.hubUrl, label: 'GO Hub' }
     : undefined
 
-  const pvpRows: Array<{
-    label: string
-    pvp: Pvp
-    best: NonNullable<ReturnType<typeof bestPvpLeague>>
-  }> = []
-  if (bestPvp && card.pvp) pvpRows.push({ label: 'Base', pvp: card.pvp, best: bestPvp })
+  const pvpRows: Array<{ label: string; pvp: Pvp }> = []
+  if (bestPvp && card.pvp) pvpRows.push({ label: 'Base', pvp: card.pvp })
   if (shadowPvpBest && card.shadow?.pvp) {
-    pvpRows.push({ label: 'Shadow', pvp: card.shadow.pvp, best: shadowPvpBest })
+    pvpRows.push({ label: 'Shadow', pvp: card.shadow.pvp })
   }
 
   const megaRows = card.mega.flatMap((mega) => (mega.raid ? [{ mega, raidData: mega.raid }] : []))
@@ -600,24 +596,37 @@ function Detail({ card, data }: { card: Card; data: Pokedex }) {
         <BoardSection title="PvP" link={pvpLink}>
           {pvpRows.length > 0 ? (
             pvpRows.map((row) => {
-              const bestXl = row.pvp[row.best.league]?.xl ?? false
               const isShadow = row.label === 'Shadow'
               return (
                 <VariantRow
                   key={row.label}
                   variant={isShadow ? <FormIcon name="shadow" label="Shadow" /> : row.label}
                 >
-                  <BoardCombo verdict={row.best.verdict}>
-                    <span className="row-detail">
-                      Best in {leagueLabel(row.best.league, data.leagues)}{' '}
-                      <span
-                        className={`xl-tag${bestXl ? ' is-needed' : ''}`}
-                        title={bestXl ? 'Requires Candy XL' : 'No Candy XL needed'}
-                      >
-                        {bestXl ? 'XL candy needed' : 'No XL candy needed'}
-                      </span>
-                    </span>
-                  </BoardCombo>
+                  <div className="pvp-leagues">
+                    {LEAGUE_KEYS.map((key) => {
+                      const entry = row.pvp[key]
+                      return (
+                        <div className="pvp-league" key={key}>
+                          <span className="pvp-league-label">
+                            {leagueLabel(key, data.leagues)}
+                          </span>
+                          <div className="raid-mode-body">
+                            {entry?.rank ? (
+                              <BoardCombo verdict={pvpVerdict(entry.rank, entry.total)}>
+                                {entry.xl ? (
+                                  <span className="xl-tag is-needed" title="Requires Candy XL">
+                                    XL candy needed
+                                  </span>
+                                ) : null}
+                              </BoardCombo>
+                            ) : (
+                              <p className="row-muted">Not ranked</p>
+                            )}
+                          </div>
+                        </div>
+                      )
+                    })}
+                  </div>
                   <TrendDetails
                     pvp={row.pvp}
                     months={data.historyMonths}
